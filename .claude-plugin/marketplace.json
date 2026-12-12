@@ -1,0 +1,11 @@
+{
+  "name": "journey-explorer",
+  "owner": {"name": "Kshitijm7"},
+  "plugins": [
+    {
+      "name": "journey-explorer",
+      "source": "./",
+      "description": "Explore every user journey through your system with a world model, Hypothesis stories, coverage and butterfly checks."
+    }
+  ]
+}

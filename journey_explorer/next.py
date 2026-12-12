@@ -1,0 +1,49 @@
+"""The ranked "what to test or fix next" list."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .coverage import Coverage
+from .model import World
+from .tree import Tree
+
+
+@dataclass
+class Item:
+	priority: int
+	kind: str
+	text: str
+
+
+def rank(
+	world: World,
+	tree: Tree,
+	cov: Coverage | None = None,
+	failures: list[str] | None = None,
+	mismatches: list[str] | None = None,
+) -> list[Item]:
+	items = [Item(1, "fix", text) for text in failures or []]
+	items += [Item(2, "fix", f"butterfly: {text}") for text in mismatches or []]
+	if cov:
+		items += [Item(3, "fix", f"drift: {step.event} in story {step.story}, step {step.i + 1}") for step in cov.drift]
+		items += [Item(4, "test", f"must happen but never did: {want}") for want in cov.sometimes_unmet]
+		items += [Item(5, "test", f"never reached: {edge}") for edge in sorted(cov.unreached)]
+	for rule in world.rules:
+		watched = {*(rule.when or {}).items(), *(rule.forbid or {}).items()}
+		if watched and not watched <= tree.states:
+			items.append(Item(6, "test", f"rule {rule.id} can never be broken by any path: {rule.text}"))
+	items += [Item(7, "ask", f"owner question: {d.get('question', d)}") for d in world.differs]
+	items += [Item(8, "model", f"unreachable state: {name}:{state}") for name, state in tree.unreachable]
+	items += [Item(8, "model", f"dead end: {state}") for state in tree.dead_ends]
+	items += [Item(8, "model", f"event never possible: {name}") for name in tree.unused_events]
+	return sorted(items, key=lambda item: item.priority)
+
+
+def to_markdown(items: list[Item], top: int = 10) -> str:
+	if not items:
+		return "Nothing left: every branch reached, every rule held, no open questions."
+	lines = [f"{n}. [{item.kind}] {item.text}" for n, item in enumerate(items[:top], start=1)]
+	if len(items) > top:
+		lines.append(f"... and {len(items) - top} more")
+	return "\n".join(lines)

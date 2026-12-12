@@ -1,0 +1,23 @@
+---
+name: run
+description: Generate and run random real-world journeys against the system with journey-explorer and Hypothesis. Use when the user wants to test all stories, chains of events or combinations on the real code, or to find the shortest story that breaks a rule.
+---
+
+# Run the journeys
+
+1. `journey-explorer generate world.yaml --mode guard` writes a standalone Hypothesis test to `run.test_path`. It needs only `hypothesis` in the target project.
+2. `journey-explorer run world.yaml` runs it with a journey log (`journeys.jsonl`). Use the project's own runner through `run.command` when tests need its database or fixtures.
+3. A failure prints the rule or drift and the shortest story, for example `story: win -> pay{"amount": "full"} -> cancel`.
+4. `journey-explorer coverage world.yaml` shows branches reached, refused, drift, and `sometimes` never met.
+
+Modes: `guard` stops at the first finding (for CI). `explore` keeps going, then fails once with every distinct finding under `==== FINDINGS` (for a first look at a new system).
+
+Each finding is one of:
+
+| Finding | Means |
+|---|---|
+| `rule X broken` | The system broke an owner rule. Fix the system. |
+| `drift` | The system landed in a different state than the model says. Fix the system or ask the owner if the model is wrong. |
+| `stuck after every actor worked their queue` | Work nobody can clear. |
+
+Keep each shrunk story as a named regression test in the project.

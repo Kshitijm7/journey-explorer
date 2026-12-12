@@ -1,0 +1,10 @@
+{
+  "name": "journey-explorer",
+  "description": "Explore every user journey through your system: a tree of every choice, random real-world stories with Hypothesis, branch coverage, butterfly checks and a ranked list of what to test or fix next.",
+  "version": "0.1.0",
+  "author": {"name": "Kshitijm7"},
+  "homepage": "https://github.com/Kshitijm7/journey-explorer",
+  "repository": "https://github.com/Kshitijm7/journey-explorer",
+  "license": "MIT",
+  "keywords": ["testing", "property-based-testing", "hypothesis", "model-based-testing", "state-machine", "user-journeys", "coverage"]
+}

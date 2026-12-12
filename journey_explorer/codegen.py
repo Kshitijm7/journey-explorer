@@ -1,0 +1,67 @@
+"""Write a self-contained Hypothesis test into the target project. It needs only hypothesis, not this package."""
+
+from __future__ import annotations
+
+import pprint
+from pathlib import Path
+
+from .model import World, choices
+
+TEMPLATE = Path(__file__).parent / "templates" / "journeys_test.py.tmpl"
+
+
+def model_dict(world: World) -> dict:
+	return {
+		"entities": {
+			name: {"initial": e.initial, "final": e.final, "created_by": e.created_by}
+			for name, e in world.entities.items()
+		},
+		"events": {
+			name: {
+				"actor": e.actor,
+				"entity": e.entity,
+				"from": e.from_states,
+				"to": e.to,
+				"to_by": e.to_by,
+				"creates": e.creates,
+				"choices": choices(e),
+			}
+			for name, e in world.events.items()
+		},
+		"rules": [rule.id for rule in world.rules],
+		"state_rules": [
+			{"id": rule.id, "when": rule.when, "forbid": rule.forbid}
+			for rule in world.rules
+			if rule.when and rule.forbid
+		],
+	}
+
+
+def generate(
+	world: World,
+	out_path,
+	adapter: str | None = None,
+	mode: str = "guard",
+	max_examples: int = 50,
+	steps: int = 12,
+	base_class: str | None = None,
+) -> Path:
+	adapter = adapter or world.run.get("adapter")
+	if not adapter:
+		raise ValueError("no adapter: pass one or set run.adapter in world.yaml")
+	if mode not in ("guard", "explore"):
+		raise ValueError("mode must be guard or explore")
+	text = TEMPLATE.read_text(encoding="utf-8")
+	for token, value in (
+		("__MODEL__", pprint.pformat(model_dict(world), indent=4, width=110, sort_dicts=True)),
+		("__ADAPTER__", repr(adapter)),
+		("__MODE__", repr(mode)),
+		("__MAX_EXAMPLES__", str(int(max_examples))),
+		("__STEPS__", str(int(steps))),
+		("__BASE__", repr(base_class or world.run.get("base_class") or "unittest:TestCase")),
+	):
+		text = text.replace(token, value)
+	out = Path(out_path)
+	out.parent.mkdir(parents=True, exist_ok=True)
+	out.write_text(text, encoding="utf-8")
+	return out

@@ -1,0 +1,49 @@
+# A tiny shop: a lead is won or lost; a won lead becomes an order that is paid, shipped and delivered, or cancelled.
+actors: [Salesperson, Accounts, Picker, Courier]
+
+entities:
+  Lead:
+    states: [new, won, lost]
+    initial: new
+    final: [won, lost]
+  Order:
+    states: [placed, part_paid, paid, shipped, delivered, cancelled, returned]
+    initial: placed
+    final: [delivered, cancelled]
+
+events:
+  win: {actor: Salesperson, entity: Lead, from: new, to: won, creates: Order}
+  lose: {actor: Salesperson, entity: Lead, from: new, to: lost}
+  pay:
+    actor: Accounts
+    entity: Order
+    from: [placed, part_paid]
+    params: {amount: [part, full]}
+    to_by: {amount: {part: part_paid, full: paid}}
+  ship: {actor: Picker, entity: Order, from: paid, to: shipped}
+  deliver: {actor: Courier, entity: Order, from: shipped, to: delivered}
+  cancel: {actor: Salesperson, entity: Order, from: [placed, part_paid, paid], to: cancelled}
+
+rules:
+  - id: R1
+    text: An order is never shipped for a lost lead
+    ref: "Sales handbook 2.1"
+    when: {Order: shipped}
+    forbid: {Lead: lost}
+  - id: R2
+    text: A cancelled order holds no money
+
+sometimes:
+  - "Order:shipped-deliver"
+
+chains:
+  lead_to_delivery: [win, pay, ship, deliver]
+
+differs:
+  - question: Can a part-paid order be shipped if the customer asks?
+    model: no
+    code: not checked
+
+run:
+  adapter: examples.toyshop.adapter:ShopAdapter
+  test_path: examples/toyshop/test_journeys.py

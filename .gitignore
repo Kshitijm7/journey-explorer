@@ -1,0 +1,11 @@
+__pycache__/
+*.egg-info/
+.hypothesis/
+.pytest_cache/
+journeys.jsonl
+examples/toyshop/test_journeys.py
+examples/toyshop/test_gen_*.py
+examples/toyshop/test_bf_*.py
+build/
+dist/
+.ruff_cache/
