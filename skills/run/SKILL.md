@@ -20,4 +20,6 @@ Each finding is one of:
 | `drift` | The system landed in a different state than the model says. Fix the system or ask the owner if the model is wrong. |
 | `stuck after every actor worked their queue` | Work nobody can clear. |
 
+A step the system refuses is not tried again in the same state within one story, so refusals do not use up the story.
+
 Keep each shrunk story as a named regression test in the project.

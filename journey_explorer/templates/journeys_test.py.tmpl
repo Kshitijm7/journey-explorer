@@ -91,7 +91,7 @@ class Journeys(RuleBasedStateMachine):
     def __init__(self):
         super().__init__()
         Journeys.count += 1
-        self.number, self.step_no, self.trail, self.edges = Journeys.count, 0, [], set()
+        self.number, self.step_no, self.trail, self.edges, self.refused = Journeys.count, 0, [], set(), set()
         self.adapter = _load(ADAPTER)()
         self.adapter.setup()
         self.adapter.initial()
@@ -105,7 +105,11 @@ class Journeys(RuleBasedStateMachine):
 
     @rule(data=st.data())
     def step(self, data):
-        moves = [move for move in _enabled(self.state) if self.adapter.enabled(move[0])]
+        here = json.dumps(self.state, sort_keys=True)
+        moves = [
+            move for move in _enabled(self.state)
+            if self.adapter.enabled(move[0]) and (here, move[0], json.dumps(move[1], sort_keys=True)) not in self.refused
+        ]
         if not moves:
             return
         name, choice = data.draw(st.sampled_from(moves), label="move")
@@ -121,6 +125,7 @@ class Journeys(RuleBasedStateMachine):
               "pick": pick, "outcome": outcome, "before": before, "after": after, "predicted": predicted})
         self.step_no += 1
         if outcome != "done":
+            self.refused.add((here, name, json.dumps(choice, sort_keys=True)))
             event("refused:" + edge)
             return
         drift = {key: [want, after.get(key)] for key, want in predicted.items() if after.get(key) != want}
