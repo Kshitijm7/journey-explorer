@@ -45,10 +45,14 @@ def main(argv: list[str] | None = None) -> int:
 		data = tree.to_json(walked)
 		print(f"paths up to depth {args.depth}: {data['paths']}")
 		print(f"branches: {len(data['edges'])}")
-		for label in ("unreachable", "dead_ends", "unused_events"):
+		for state, path in zip(walked.dead_ends, walked.dead_end_paths):
+			print(f"dead end: {state}\n  shortest path: {' -> '.join(path)}")
+		for label in ("unreachable", "unused_events"):
 			if data[label]:
 				print(f"{label.replace('_', ' ')}: {data[label]}")
-		return 0
+		for rule, path in walked.broken.items():
+			print(f"model breaks {rule}\n  shortest path: {' -> '.join(path)}")
+		return 1 if walked.broken else 0
 
 	if args.command == "simulate":
 		result = simulate.run(world, steps=args.steps)

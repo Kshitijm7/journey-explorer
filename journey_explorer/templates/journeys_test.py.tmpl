@@ -39,7 +39,8 @@ def _enabled(state):
     moves = []
     for name in sorted(MODEL["events"]):
         spec = MODEL["events"][name]
-        if state.get(spec["entity"]) in spec["from"]:
+        needs = spec["requires"].items()
+        if state.get(spec["entity"]) in spec["from"] and all(state.get(k) in v for k, v in needs):
             moves.extend((name, choice) for choice in spec["choices"])
     return moves
 
@@ -57,6 +58,9 @@ def _apply(state, name, choice):
     new[spec["entity"]] = _target(spec, choice)
     if spec["creates"]:
         new[spec["creates"]] = MODEL["entities"][spec["creates"]]["initial"]
+    for name, state in spec["also"].items():
+        if new.get(name) is not None:
+            new[name] = state
     return new
 
 

@@ -10,7 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from .coverage import Step
-from .model import World, apply, choices, start
+from .model import World, apply, choices, enabled, start
 
 
 def story_of(steps: list[Step], story: int) -> list[Step]:
@@ -37,8 +37,7 @@ def predict(world: World, story: list[Step], k: int | None = None, choice: dict 
 	"""State after each step as the model expects; a step the model would not allow leaves the state, as a refusal would."""
 	state, path = start(world), []
 	for step in flipped(story, k, choice):
-		event = world.events[step.event]
-		if state.get(event.entity) in event.from_states:
+		if (step.event, step.params) in enabled(world, state):
 			state = apply(world, state, step.event, step.params)
 		path.append(state)
 	return path

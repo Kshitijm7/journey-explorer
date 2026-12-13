@@ -24,6 +24,7 @@ def rank(
 	mismatches: list[str] | None = None,
 ) -> list[Item]:
 	items = [Item(1, "fix", text) for text in failures or []]
+	items += [Item(1, "model", f"model breaks {rule}: {' -> '.join(path)}") for rule, path in tree.broken.items()]
 	items += [Item(2, "fix", f"butterfly: {text}") for text in mismatches or []]
 	if cov:
 		items += [Item(3, "fix", f"drift: {step.event} in story {step.story}, step {step.i + 1}") for step in cov.drift]

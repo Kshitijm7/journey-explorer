@@ -28,6 +28,8 @@ class Event:
 	to_by: dict | None = None
 	params: dict[str, list] = field(default_factory=dict)
 	creates: str | None = None
+	also: dict[str, str] = field(default_factory=dict)
+	requires: dict[str, str | list[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -78,6 +80,8 @@ def from_dict(d: dict) -> World:
 			to_by=spec.get("to_by"),
 			params={key: list(values) for key, values in (spec.get("params") or {}).items()},
 			creates=spec.get("creates"),
+			also=dict(spec.get("also") or {}),
+			requires=dict(spec.get("requires") or {}),
 		)
 	rules = [
 		Rule(
@@ -117,6 +121,15 @@ def problems(world: World) -> list[str]:
 		for state in [*event.from_states, *targets]:
 			if state not in entity.states:
 				found.append(f"event {event.name}: unknown state {state} of {entity.name}")
+		for name, wanted in event.requires.items():
+			for state in [wanted] if isinstance(wanted, str) else wanted:
+				if name not in world.entities or (state is not None and state not in world.entities[name].states):
+					found.append(f"event {event.name}: requires unknown {name}: {state}")
+		for name, state in event.also.items():
+			if name not in world.entities:
+				found.append(f"event {event.name}: also names unknown entity {name}")
+			elif state not in world.entities[name].states:
+				found.append(f"event {event.name}: unknown state {state} of {name}")
 		if event.creates and event.creates not in world.entities:
 			found.append(f"event {event.name}: creates unknown entity {event.creates}")
 	for entity in world.entities.values():
@@ -153,9 +166,13 @@ def enabled(world: World, state: dict) -> list[tuple[str, dict]]:
 	out = []
 	for name in sorted(world.events):
 		event = world.events[name]
-		if state.get(event.entity) in event.from_states:
+		if state.get(event.entity) in event.from_states and _meets(event.requires, state):
 			out.extend((name, choice) for choice in choices(event))
 	return out
+
+
+def _meets(requires: dict, state: dict) -> bool:
+	return all(state.get(name) in ([want] if isinstance(want, str) else want) for name, want in requires.items())
 
 
 def target(event: Event, choice: dict) -> str:
@@ -171,6 +188,9 @@ def apply(world: World, state: dict, event_name: str, choice: dict) -> dict:
 	new[event.entity] = target(event, choice)
 	if event.creates:
 		new[event.creates] = world.entities[event.creates].initial
+	for name, state in event.also.items():
+		if new.get(name) is not None:
+			new[name] = state
 	return new
 
 

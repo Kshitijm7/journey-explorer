@@ -24,6 +24,8 @@ def model_dict(world: World) -> dict:
 				"to": e.to,
 				"to_by": e.to_by,
 				"creates": e.creates,
+				"also": e.also,
+				"requires": {k: [v] if isinstance(v, str) else v for k, v in e.requires.items()},
 				"choices": choices(e),
 			}
 			for name, e in world.events.items()

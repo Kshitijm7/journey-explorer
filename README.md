@@ -154,7 +154,7 @@ run:
 |---|---|
 | `actors` | Roles that act |
 | `entities` | Records that move, with their states. An entity made by an event (`creates:`) does not exist until that event runs |
-| `events` | Who does what, from which states, to which state. `params` and `to_by` model a choice that changes the outcome |
+| `events` | Who does what, from which states, to which state. `params` and `to_by` model a choice that changes the outcome. `also` moves other records the same event changes, as in `also: {Order: delivered}`. `requires` guards on other records, as in `requires: {Order: [open]}` |
 | `rules` | What must always hold. `ref` points to where the owner decided it. `when` plus `forbid` makes a rule the model can check by itself |
 | `sometimes` | Branches a run must reach at least once, or it is reported |
 | `differs` | Open questions where the spec and the code disagree |
