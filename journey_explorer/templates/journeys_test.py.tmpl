@@ -112,6 +112,9 @@ class Journeys(RuleBasedStateMachine):
         ]
         if not moves:
             return
+        forward = [move for move in moves if move[0] in MODEL["chain_events"]]
+        if forward and data.draw(st.booleans(), label="follow a chain"):
+            moves = forward
         name, choice = data.draw(st.sampled_from(moves), label="move")
         pick = data.draw(st.integers(0, 99), label="pick")
         spec = MODEL["events"][name]

@@ -30,6 +30,7 @@ def model_dict(world: World) -> dict:
 			}
 			for name, e in world.events.items()
 		},
+		"chain_events": sorted({name for chain in world.chains.values() for name in chain}),
 		"rules": [rule.id for rule in world.rules],
 		"state_rules": [
 			{"id": rule.id, "when": rule.when, "forbid": rule.forbid}

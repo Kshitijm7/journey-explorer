@@ -157,6 +157,7 @@ run:
 | `events` | Who does what, from which states, to which state. `params` and `to_by` model a choice that changes the outcome. `also` moves other records the same event changes, as in `also: {Order: delivered}`. `requires` guards on other records, as in `requires: {Order: [open]}` |
 | `rules` | What must always hold. `ref` points to where the owner decided it. `when` plus `forbid` makes a rule the model can check by itself |
 | `sometimes` | Branches a run must reach at least once, or it is reported |
+| `chains` | The usual paths, by event name. Half the random steps follow them, so stories get deep |
 | `differs` | Open questions where the spec and the code disagree |
 | `run` | Your adapter, where to write the test, and optionally the command and test base class |
 
