@@ -115,7 +115,7 @@ class Journeys(RuleBasedStateMachine):
         forward = [move for move in moves if move[0] in MODEL["chain_events"]]
         if forward and data.draw(st.booleans(), label="follow a chain"):
             moves = forward
-        name, choice = data.draw(st.sampled_from(moves), label="move")
+        name, choice = data.draw(st.randoms(use_true_random=False), label="dice").choice(moves)  # sampled_from favours list ends
         pick = data.draw(st.integers(0, 99), label="pick")
         spec = MODEL["events"][name]
         edge = _edge(spec["entity"], self.state[spec["entity"]], name, choice)
