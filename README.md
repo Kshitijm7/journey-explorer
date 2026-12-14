@@ -1,5 +1,7 @@
 # journey-explorer
 
+![journey-explorer: a tree of user journeys, branch coverage and a shrunk failing story](https://raw.githubusercontent.com/Kshitijm7/journey-explorer/main/docs/banner.png)
+
 Test your system the way people actually use it.
 
 You describe the journeys through your app in one small `world.yaml`: who acts, which records move through which states, and the rules that must always hold. journey-explorer then:
