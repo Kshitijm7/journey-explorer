@@ -73,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
 		done = subprocess.run(command, env={**os.environ, "JOURNEY_LOG": str(Path(args.log).resolve())})
 		return done.returncode
 
-	steps, warnings = coverage.read_log(args.log) if Path(args.log).exists() else ([], [f"no log at {args.log}"])
+	steps, warnings = coverage.read_log(args.log, world) if Path(args.log).exists() else ([], [f"no log at {args.log}"])
 	for warning in warnings:
 		print(f"warning: {warning}")
 	cov = coverage.report(world, steps, walked)

@@ -25,3 +25,13 @@ def test_drift_is_not_counted_as_reached(world):
 		{"Lead": "won", "Order": "placed"}, {"Lead": "won", "Order": "paid"}, {"Lead": "won", "Order": "part_paid"})
 	cov = coverage.report(world, [step], tree.walk(world))
 	assert cov.drift == [step] and not cov.reached
+
+
+def test_steps_of_another_world_are_left_out_with_a_warning(world, tmp_path):
+	step = dict.fromkeys(coverage.KEYS, 0) | {"actor": "Accounts", "params": {}, "outcome": "done", "before": {}, "after": {}, "predicted": {}}
+	log = tmp_path / "log.jsonl"
+	log.write_text("\n".join(json.dumps(step | {"event": event}) for event in ("pay", "count_truck", "count_truck")), encoding="utf-8")
+	steps, warnings = coverage.read_log(log, world)
+	assert [s.event for s in steps] == ["pay"]
+	assert warnings == ["2 steps skipped, their events are not in this world: count_truck"]
+	coverage.report(world, steps, tree.walk(world))

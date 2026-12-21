@@ -37,7 +37,8 @@ class Coverage:
 	stories: int = 0
 
 
-def read_log(path) -> tuple[list[Step], list[str]]:
+def read_log(path, world: World | None = None) -> tuple[list[Step], list[str]]:
+	"""Steps of the log; with a world, steps of other worlds sharing the log are left out."""
 	steps, warnings = [], []
 	for number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), start=1):
 		if not line.strip():
@@ -47,6 +48,11 @@ def read_log(path) -> tuple[list[Step], list[str]]:
 			steps.append(Step(**{key: item[key] for key in KEYS}))
 		except (json.JSONDecodeError, KeyError, TypeError):
 			warnings.append(f"line {number} skipped: not a complete journey step")
+	if world:
+		foreign = [step.event for step in steps if step.event not in world.events]
+		if foreign:
+			steps = [step for step in steps if step.event in world.events]
+			warnings.append(f"{len(foreign)} steps skipped, their events are not in this world: {', '.join(sorted(set(foreign)))}")
 	return steps, warnings
 
 
