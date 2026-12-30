@@ -32,8 +32,9 @@ def test_clean_shop_passes(run_shop):
 	assert code == 0, out
 
 
-def test_refund_bug_found_and_shrunk(run_shop):
-	code, out, _ = run_shop("refund")
+@pytest.mark.parametrize("planned", ["on", "off"])
+def test_refund_bug_found_and_shrunk(run_shop, planned):
+	code, out, _ = run_shop("refund", planned=planned)
 	assert code == 1
 	assert "rule R2 broken" in out and 'story: win -> pay{"amount": "full"} -> cancel' in out
 
@@ -62,7 +63,7 @@ def test_adapter_that_forgets_to_return_an_outcome_fails(run_shop):
 
 def test_refused_step_that_changed_the_system_is_drift(run_shop):
 	code, out, _ = run_shop(adapter="tests.adapters:ChangesThenRefuses")
-	assert code == 1 and "drift after refused Order:placed-cancel" in out
+	assert code == 1 and "drift after refused Order:" in out and "-cancel: model expected vs real" in out
 
 
 def test_rule_broken_before_the_first_step_is_found(run_shop):

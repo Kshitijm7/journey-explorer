@@ -30,7 +30,9 @@ def main(argv: list[str] | None = None) -> int:
 	parser.add_argument("--story", type=int, help="butterfly: which story in the log (default: the longest)")
 	parser.add_argument("--limit", type=int, default=20, help="butterfly: how many flips to replay (default 20)")
 	parser.add_argument("--seed", type=int, help="run, simulate: repeat the random stories of an earlier run")
+	parser.add_argument("--planned", choices=["on", "off"], help="run, simulate: walk to every branch before the random stories (default on)")
 	args = parser.parse_args(argv)
+	planned = args.planned or os.environ.get("JOURNEY_PLANNED") or "on"
 	seed = random.randrange(1_000_000) if args.seed is None else args.seed
 
 	world = load(args.world)
@@ -70,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
 	if args.command == "simulate":
 		walked = tree.walk(world, args.depth, max_states=args.max_states)
 		examples = 200 if args.examples is None else args.examples
-		result = simulate.run(world, max_examples=examples, steps=args.steps, seed=seed)
+		result = simulate.run(world, max_examples=examples, steps=args.steps, seed=seed, planned=planned != "off")
 		print(f"seed {seed} (repeat with --seed {seed})")
 		if result.failure is not None:
 			print(f"model breaks its own rule: {result.message}")
@@ -91,7 +93,8 @@ def main(argv: list[str] | None = None) -> int:
 
 	if args.command == "run":
 		Path(args.log).unlink(missing_ok=True)
-		done = subprocess.run(command, env={**os.environ, "JOURNEY_LOG": str(Path(args.log).resolve()), "JOURNEY_SEED": str(seed)})
+		wanted = {"JOURNEY_LOG": str(Path(args.log).resolve()), "JOURNEY_SEED": str(seed), "JOURNEY_PLANNED": planned}
+		done = subprocess.run(command, env={**os.environ, **wanted})
 		print(f"seed {seed} (repeat with --seed {seed})")
 		if Path(args.log).exists():
 			walked = tree.walk(world, args.depth, max_states=args.max_states)

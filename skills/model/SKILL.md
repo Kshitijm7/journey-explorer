@@ -13,17 +13,19 @@ description: Write or update the world.yaml for journey-explorer. Use when start
 | `entities` | Each record that moves: `states`, `initial`, `final` |
 | `events` | `actor`, `entity`, `from`, `to` (or `params` plus `to_by` when a choice decides the target; one param decides, and every value of it needs a target), `creates` when the event makes a new record, `also` for other records the same event moves (`also: {Order: done}`), `requires` for states other records must be in (`requires: {Order: [open]}`; `null` means the record does not exist yet) |
 | `rules` | `id`, `text`, `ref` (where the owner decided it); optional `when` plus `forbid` for a rule the model can check by itself |
-| `sometimes` | Branches a run must reach at least once, as `Entity:from-event` |
+| `sometimes` | Branches a run must reach at least once, as `Entity:from-event`; a run that does not is red |
 | `chains` | The usual paths, as lists of event names; random stories follow them half the time |
 | `differs` | Open questions where the owner's words and the code disagree |
 | `run` | `adapter` (`module:Class`), `test_path`, optional `command` and `base_class` |
 
 A single value needs no brackets (`from: new`). An unquoted date such as `2024-01-31` reaches the adapter as text.
 
+The model holds one record of each kind: a second order replaces the first.
+
 ## How
 
 1. Ask the owner how the process works, in their words: who starts it, every way it can end, what must never happen. Ask through the question dialog, a few questions per round.
 2. Read the code's states and guards to fill gaps. Where code and owner disagree, add a `differs` entry; do not pick a side.
 3. Every rule gets a `ref` to the owner decision. A rule with no ref is a question.
-4. Run `journey-explorer check world.yaml` until it prints `model is consistent` (or only lists rules waiting for a ref).
-5. Write the adapter: `setup`, `initial`, `enabled(event)`, `act(event, actor, params, pick)` returning `done` or `refused` (any other value fails the run), `observe()` returning `{entity: state}`, `check(rule_id)` returning the rows that break it, `drain`, `leftovers`, `teardown`. The adapter acts through the same functions the screens call, as the named actor.
+4. Run `journey-explorer check world.yaml` until it prints `model is consistent`. Then go through its `warning:` lines: rules waiting for a ref, and rules that nobody checks.
+5. Write the adapter: `setup`, `initial`, `enabled(event)`, `act(event, actor, params, pick)` returning `"done"`, `"refused"` or `("refused", "why")` (any other value fails the run), `observe()` returning `{entity: state}`, `check(rule_id)` returning the rows that break it, `rules()` listing the rule ids that `check` knows (optional, but without it an unknown rule passes for ever), `drain`, `leftovers`, `teardown`. The adapter acts through the same functions the screens call, as the named actor.

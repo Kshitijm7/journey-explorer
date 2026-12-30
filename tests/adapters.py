@@ -1,6 +1,9 @@
 """Toy shop adapters that misbehave in one way each."""
 
+from collections import Counter
+
 from examples.toyshop.adapter import ShopAdapter
+from journey_explorer.simulate import ModelAdapter
 
 
 class NoReturn(ShopAdapter):
@@ -36,3 +39,35 @@ class ForgetsARule(ShopAdapter):
 
 class ListsNoRules(ShopAdapter):
 	rules = None
+
+
+class Follows(ModelAdapter):
+	"""Follows the model, except for the events a test names."""
+
+	refuses, crashes, off, lands_wrong, calls = set(), set(), set(), set(), Counter()
+
+	def setup(self):
+		self.calls["setup"] += 1
+
+	def enabled(self, event):
+		return event not in self.off
+
+	def act(self, event, actor, params, pick):
+		if event in self.crashes:
+			raise RuntimeError(f"{event} crashed")
+		if event in self.refuses:
+			return "refused"
+		outcome = super().act(event, actor, params, pick)
+		if event in self.lands_wrong:
+			self.state = {"X": self.world.entities["X"].final[0]}
+		return outcome
+
+	def drain(self):
+		self.calls["drain"] += 1
+
+	def leftovers(self):
+		self.calls["leftovers"] += 1
+		return []
+
+	def teardown(self):
+		self.calls["teardown"] += 1

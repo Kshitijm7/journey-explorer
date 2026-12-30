@@ -55,9 +55,10 @@ class SimResult:
 	edges: set[str] = field(default_factory=set)
 	reached: dict[str, int] = field(default_factory=dict)  # branch: how many stories played it
 	unmet: list[str] = field(default_factory=list)
+	walks: int = 0  # stories of the planned round
 
 
-def run(world: World, max_examples: int = 200, steps: int = 12, seed: int = 0) -> SimResult:
+def run(world: World, max_examples: int = 200, steps: int = 12, seed: int = 0, planned: bool = True) -> SimResult:
 	ModelAdapter.world = world
 	with tempfile.TemporaryDirectory() as folder:
 		test, log = Path(folder) / "simulated_journeys.py", Path(folder) / "journeys.jsonl"
@@ -65,7 +66,7 @@ def run(world: World, max_examples: int = 200, steps: int = 12, seed: int = 0) -
 		codegen.generate(
 			world, test, adapter=f"{__name__}:ModelAdapter", max_examples=max_examples, steps=steps, base_class="unittest:TestCase"
 		)
-		with _environment(JOURNEY_LOG=str(log), JOURNEY_SEED=str(seed), JOURNEY_REPLAY=None):
+		with _environment(JOURNEY_LOG=str(log), JOURNEY_SEED=str(seed), JOURNEY_PLANNED="on" if planned else "off", JOURNEY_REPLAY=None):
 			spec = importlib.util.spec_from_file_location("simulated_journeys", test)
 			module = importlib.util.module_from_spec(spec)
 			spec.loader.exec_module(module)
@@ -78,6 +79,7 @@ def run(world: World, max_examples: int = 200, steps: int = 12, seed: int = 0) -
 
 	reached = Counter(edge for _, edge in {(step.story, coverage.edge_of(world, step)) for step in played})
 	result = SimResult(edges=set(reached), reached=dict(reached))
+	result.walks = len({step.story for step in played if step.round == "planned"})
 	if broken:
 		story = [step for step in played if step.story == broken[-1]["story"]]
 		result.failure = [(step.event, step.params) for step in story]

@@ -156,8 +156,13 @@ def test_simulate_prints_how_many_stories_reached_each_branch(capsys):
 
 
 def test_simulate_fails_when_a_must_happen_step_is_not_met(capsys):
-	assert main(["simulate", str(WORLD), "--examples", "5", "--steps", "1", *NO_PLAN]) == 1
+	assert main(["simulate", str(WORLD), "--examples", "5", "--steps", "1", "--planned", "off"]) == 1
 	assert "must happen but never did: Order:shipped-deliver" in capsys.readouterr().out
 
 
-NO_PLAN = []
+def test_run_plays_no_planned_round_when_told_so(shop, capsys):
+	shop("generate")
+	shop("run", "--seed", "1")
+	assert re.search(r"\([1-9]\d* planned\)", capsys.readouterr().out)
+	shop("run", "--seed", "1", "--planned", "off")
+	assert "(0 planned)" in capsys.readouterr().out

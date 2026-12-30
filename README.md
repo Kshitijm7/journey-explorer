@@ -7,8 +7,8 @@ Test your system the way people actually use it.
 You describe the journeys through your app in one small `world.yaml`: who acts, which records move through which states, and the rules that must always hold. journey-explorer then:
 
 1. **Draws the tree** of every choice and finds states nothing can reach and places where a journey gets stuck.
-2. **Plays random journeys** on your real code with [Hypothesis](https://hypothesis.readthedocs.io). When a rule breaks, it shrinks the failure to the shortest story that still breaks it.
-3. **Measures branch coverage**: which choices the runs really took, which ones the system refused, and where the system landed somewhere the model did not expect.
+2. **Plays journeys** on your real code: first a planned walk to every branch, then random stories with [Hypothesis](https://hypothesis.readthedocs.io). When a rule breaks in a random story, it shrinks the failure to the shortest story that still breaks it.
+3. **Measures branch coverage**: every branch that exists is counted once, as played, drifted (the system landed somewhere the model did not expect), always refused, switched off or never tried.
 4. **Runs butterfly checks**: replays a journey with one early choice flipped and compares the real path with the model's, step by step.
 5. **Ranks what to do next**: fixes first, then missing tests, open questions for the product owner, and model problems.
 
@@ -66,7 +66,8 @@ Check the model and draw the tree:
 
 ```
 $ journey-explorer check $W
-rule R2 has no decision ref
+model is consistent
+warning: rule R2 has no decision ref
 
 $ journey-explorer tree $W
 paths up to depth 8: 22
@@ -74,48 +75,51 @@ branches: 11
 unreachable: ['Order:returned']
 ```
 
-Nothing in the model leads to `returned`, so the tree reports it. R2 has no source for who decided it, so `check` asks for one.
+Nothing in the model leads to `returned`, so the tree reports it. R2 has no source for who decided it, so `check` warns.
 
-Run random journeys on the real shop:
+Run journeys on the real shop:
 
 ```
 $ journey-explorer generate $W
-$ journey-explorer run $W
+$ journey-explorer run $W --seed 1
+AssertionError: must happen but never did: Order:shipped-deliver
+seed 1 (repeat with --seed 1)
+Stories: 59 (7 planned), attempts to shorten a failure included.
+11 branches exist: 10 played (90%), 0 drifted, 0 always refused, 1 switched off, 0 never tried.
+```
+
+The run is red although nothing broke: `world.yaml` says a delivery must happen, and the example adapter keeps the courier switched off. Switch the courier on:
+
+```
+$ export TOYSHOP_COURIER=on
+$ journey-explorer run $W --seed 1
 1 passed, 1 skipped
-
-$ journey-explorer coverage $W
-Stories: 54. Branches reached: 10 of 11 (90%).
-Must happen but never did: Order:shipped-deliver
+seed 1 (repeat with --seed 1)
+Stories: 57 (7 planned), attempts to shorten a failure included.
+11 branches exist: 11 played (100%), 0 drifted, 0 always refused, 0 switched off, 0 never tried.
 ```
 
-The example adapter switches the courier off, so delivery never happens, and coverage says so.
-
-Switch on the refund bug, where cancelling a paid order keeps the money:
-
-```
-$ SHOP_BUGS=refund journey-explorer run $W
-AssertionError: rule R2 broken: ['cancelled order still holds 100']
-story: win -> pay{"amount": "full"} -> cancel
-```
-
-Hypothesis found it and shrank it to three steps.
-
-Switch on the part-payment bug, where a part payment marks the order as fully paid, and flip choices:
+Switch on the part-payment bug, where a part payment marks the order as fully paid, and flip choices of a recorded story:
 
 ```
 $ SHOP_BUGS=part_pay journey-explorer butterfly $W
 as recorded: paths split at step 2 (pay), model expected vs real {'Order': ['part_paid', 'paid']}
 ```
 
-Then ask what to do next:
+Switch on the refund bug, where cancelling a paid order keeps the money, and ask what to do next:
 
 ```
+$ SHOP_BUGS=refund journey-explorer run $W --seed 1
+AssertionError: rule R2 broken: ['cancelled order still holds 100']
+story: win -> pay{"amount": "full"} -> cancel
+
 $ journey-explorer next $W
-1. [test] must happen but never did: Order:shipped-deliver
-2. [test] never reached: Order:shipped-deliver
-3. [ask] owner question: Can a part-paid order be shipped if the customer asks?
-4. [model] unreachable state: Order:returned
+1. [fix] rule R2 broken: ['cancelled order still holds 100']; story: win -> pay{"amount": "full"} -> cancel
+2. [test] never tried: Lead:new-lose
+...
 ```
+
+Without `--seed`, every run plays other random stories and prints the seed that repeats them.
 
 ## The world model
 
@@ -158,7 +162,7 @@ run:
 | `entities` | Records that move, with their states. An entity made by an event (`creates:`) does not exist until that event runs |
 | `events` | Who does what, from which states, to which state. `params` and `to_by` model a choice that changes the outcome. `also` moves other records the same event changes, as in `also: {Order: delivered}`. `requires` guards on other records, as in `requires: {Order: [open]}` |
 | `rules` | What must always hold. `ref` points to where the owner decided it. `when` plus `forbid` makes a rule the model can check by itself |
-| `sometimes` | Branches a run must reach at least once, or it is reported |
+| `sometimes` | Branches a run must reach at least once, or it fails |
 | `chains` | The usual paths, by event name. Half the random steps follow them, so stories get deep |
 | `differs` | Open questions where the spec and the code disagree |
 | `run` | Your adapter, where to write the test, and optionally the command and test base class |
@@ -173,9 +177,10 @@ class Adapter:
     def initial(self): ...               # fresh system state
     def enabled(self, event): ...        # False to switch an event off
     def act(self, event, actor, params, pick):
-        ...                              # return "done" or "refused"; anything else fails the run
+        ...                              # return "done", "refused" or ("refused", "why"); anything else fails the run
     def observe(self): ...               # {"Order": "paid", ...}
     def check(self, rule_id): ...        # rows that break the rule, [] if none
+    def rules(self): ...                 # optional: the rule ids check() knows, so `check` can warn about the rest
     def drain(self): ...                 # let every actor clear their queue
     def leftovers(self): ...             # work nobody could clear
     def teardown(self): ...              # roll back
@@ -186,9 +191,18 @@ class Adapter:
 ## How it works
 
 - `model.py` reads `world.yaml` and defines one step: which events are possible in a state and where each one leads. The tree, the simulation, the generated test and the butterfly check all use these rules.
-- `codegen.py` writes a self-contained Hypothesis `RuleBasedStateMachine` into your project, with the model inlined. Each step picks a possible event and choice, runs it through your adapter, compares the real state with the model's, checks every rule, and writes one line to the journey log.
+- `codegen.py` writes a self-contained test into your project, with the model inlined. It plays two rounds. The **planned round** is a plain loop: it takes the shortest way to each branch not played yet, longest way first, on fresh data each time. When a step on the way is refused, it tries one other way. The **random round** is a Hypothesis `RuleBasedStateMachine`: each step picks a possible event and choice, runs it through your adapter, compares the real state with the model's, checks every rule, and writes one line to the journey log.
+- `simulate` runs that same test against the model itself, so you see how often each branch is reached before you write an adapter.
 - `coverage.py`, `butterfly.py` and `next.py` read that log.
 - `guard` mode fails at the first problem (for CI). `explore` mode keeps going and reports every distinct problem at the end.
+
+## What it does not do
+
+- It does not play every order of steps. Even a small flow has billions. It reaches every *branch* it can and counts what it did not reach.
+- A branch is one record's state, an event and a choice. The states of the other records at that moment are not part of it, so 100% of branches is not every step in every situation.
+- The model holds **one record of each kind**. A second order replaces the first, so nothing about two orders side by side is tested.
+- Every story starts on fresh data, and each event is only tried by the actor the model names.
+- A rule is only checked if the model (`when` plus `forbid`) or your adapter checks it.
 
 The ideas come from existing tools: Hypothesis stateful testing, GraphWalker's edge coverage, and Antithesis's "sometimes" assertions. See [docs/prior-art.md](docs/prior-art.md) for what each one does and why this is a separate tool.
 

@@ -38,9 +38,9 @@ def line_with_exits(length):
 def test_simulate_follows_the_chains():
 	"""Half the steps follow a chain, so without one the end of a line with many exits is reached less often."""
 	world = line_with_exits(4)
-	with_chain = simulate.run(world, max_examples=100, seed=1).reached["X:s3-go3"]
+	with_chain = simulate.run(world, max_examples=100, seed=1, planned=False).reached["X:s3-go3"]
 	world.chains = {}
-	assert with_chain > 1.3 * simulate.run(world, max_examples=100, seed=1).reached.get("X:s3-go3", 0)
+	assert with_chain > 1.3 * simulate.run(world, max_examples=100, seed=1, planned=False).reached.get("X:s3-go3", 0)
 
 
 def test_simulate_leaves_the_environment_alone(world, monkeypatch):

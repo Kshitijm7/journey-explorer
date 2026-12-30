@@ -5,11 +5,13 @@ description: Generate and run random real-world journeys against the system with
 
 # Run the journeys
 
-1. `journey-explorer generate world.yaml --mode guard` writes a standalone Hypothesis test to `run.test_path`. It needs only `hypothesis` in the target project.
-2. `journey-explorer run world.yaml` runs it with a journey log (`journeys.jsonl`). Use the project's own runner through `run.command` when tests need its database or fixtures.
+1. `journey-explorer generate world.yaml --mode guard` writes a standalone Hypothesis test to `run.test_path`. It needs only `hypothesis` in the target project. Generate again after every change of `world.yaml` or an update of journey-explorer.
+2. `journey-explorer run world.yaml` runs it with a journey log (`journeys.jsonl`). Use the project's own runner through `run.command` when tests need its database or fixtures. It prints the seed (`--seed N` repeats a run) and the count of branches, red or green.
 3. A failure prints the rule or drift and the shortest story, for example `story: win -> pay{"amount": "full"} -> cancel`.
 4. The findings also go to the journey log, so `journey-explorer next world.yaml` lists them first.
-5. `journey-explorer coverage world.yaml` shows branches reached, refused, drift, and `sometimes` never met. Branches deeper than `--depth` are listed apart and do not count in the percentage. Several worlds can share one log if each has its own `run.adapter`.
+5. `journey-explorer coverage world.yaml` puts each branch in one list: played, drifted, always refused (with up to 3 reasons), switched off by `adapter.enabled`, never tried. Several worlds can share one log if each has its own `run.adapter`.
+
+Two rounds: the planned round walks to every branch on fresh data, the shortest way; then random stories look for what nobody planned. `--planned off` leaves the first out. Planned walks come on top of `--examples` and may be longer than `--steps`.
 
 Modes: `guard` stops at the first finding (for CI). `explore` keeps going, then fails once with every distinct finding under `==== FINDINGS` (for a first look at a new system).
 
@@ -19,8 +21,9 @@ Each finding is one of:
 |---|---|
 | `rule X broken` | The system broke an owner rule. Fix the system. |
 | `drift` | The system landed in a different state than the model says. Fix the system or ask the owner if the model is wrong. `drift after refused` means the system said no but changed something anyway. |
+| `must happen but never did` | No story reached a `sometimes` branch. See `coverage` for why: refused, switched off or never tried. |
 | `stuck after every actor worked their queue` | Work nobody can clear. |
 
-Half the steps pick only among events named in `chains`, so stories reach deep states instead of ending early. A step the system refuses is not tried again in the same state within one story, so refusals do not use up the story.
+In the random round, half the steps pick only among events named in `chains`, so stories reach deep states instead of ending early. A step the system refuses is not tried again in the same state within one story, so refusals do not use up the story.
 
 Keep each shrunk story as a named regression test in the project.

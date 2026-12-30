@@ -45,6 +45,7 @@ class Coverage:
 	drift: list[Step] = field(default_factory=list)
 	sometimes_unmet: list[str] = field(default_factory=list)
 	stories: int = 0
+	walks: int = 0
 
 
 def read_log(path, world: World | None = None) -> tuple[list[Step], list[str]]:
@@ -120,6 +121,7 @@ def edge_of(world: World, step: Step) -> str:
 
 def report(world: World, steps: list[Step], tree: Tree) -> Coverage:
 	cov = Coverage(stories=len({step.story for step in steps}))
+	cov.walks = len({step.story for step in steps if step.round == "planned"})
 	done, drifted, off, refused, reasons = set(), set(), set(), Counter(), {}
 	for step in steps:
 		edge = edge_of(world, step)
@@ -155,7 +157,7 @@ def summary(cov: Coverage, tree: Tree) -> str:
 	"""The honest count: what exists, and what became of it."""
 	exist = f"{len(tree.edges)} branches exist" if tree.complete else f"at least {len(tree.edges)} branches exist (the model was not walked to the end)"
 	return (
-		f"Stories: {cov.stories}, attempts to shorten a failure included.\n"
+		f"Stories: {cov.stories} ({cov.walks} planned), attempts to shorten a failure included.\n"
 		f"{exist}: {len(cov.reached)} played ({100 * len(cov.reached) // (len(tree.edges) or 1)}%), {len(cov.drifted)} drifted, "
 		f"{len(cov.refused)} always refused, {len(cov.off)} switched off, {len(cov.unreached)} never tried."
 	)
