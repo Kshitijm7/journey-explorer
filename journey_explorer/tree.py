@@ -1,11 +1,13 @@
-"""The tree of every choice: walk the model up to a depth, count paths, find dead ends and unreachable parts."""
+"""The tree of every choice: walk the model until nothing new appears, count paths, find dead ends and unreachable parts."""
 
 from __future__ import annotations
 
+from collections import Counter, deque
 from dataclasses import dataclass, field
-from functools import lru_cache
 
 from .model import World, apply, edge_id, enabled, start, target, violations
+
+MAX_STATES = 100_000
 
 
 @dataclass
@@ -21,75 +23,89 @@ class Tree:
 	broken: dict[str, list[str]] = field(default_factory=dict)
 	dead_end_paths: list[list[str]] = field(default_factory=list)
 	stuck: list[list[str]] = field(default_factory=list)
+	complete: bool = True
+	situations: int = 0
+	not_checked: list[tuple[str, str]] = field(default_factory=list)
+	events_not_checked: list[str] = field(default_factory=list)
 
 
 def _key(state: dict) -> tuple:
 	return tuple(sorted(state.items()))
 
 
-def walk(world: World, depth: int = 8, start_state: dict | None = None) -> Tree:
+def walk(world: World, depth: int = 8, start_state: dict | None = None, max_states: int = MAX_STATES) -> Tree:
+	"""Visit every situation the model can reach. `depth` limits only the counting of paths; `max_states` stops a walk
+	that grows too large, and what it did not get to is then "not checked", never "unreachable"."""
 	first = start_state or start(world)
 	seen = {_key(first): first}
 	route = {_key(first): []}
 	broken = {rule: [] for rule in violations(world, first)}
 	parent, after = {_key(first): None}, {}
-	frontier = [first]
-	edges, moved, used = set(), {}, set()
-	for _level in range(depth):
-		nxt = []
-		for state in frontier:
-			moves = enabled(world, state)
-			after[_key(state)] = set()
-			for event, choice in moves:
-				entity = world.events[event].entity
-				edge = edge_id(entity, state[entity], event, choice)
-				edges.add(edge)
-				used.add(event)
-				new = apply(world, state, event, choice)
-				moved[edge] = (entity, state[entity], _step(event, choice), target(world.events[event], choice))
-				after[_key(state)].add(_key(new))
-				if _key(new) not in seen:
-					parent[_key(new)] = _key(state)
-					seen[_key(new)] = new
-					route[_key(new)] = [*route[_key(state)], _step(event, choice)]
-					for rule in violations(world, new):
-						broken.setdefault(rule, route[_key(new)])
-					nxt.append(new)
-		frontier = nxt
-	for state in frontier:
-		if not enabled(world, state):
-			after[_key(state)] = set()
+	edges, moved, used, complete = set(), {}, set(), True
+	queue = deque([first])
+	while queue:
+		state = queue.popleft()
+		here, following, whole = _key(state), set(), True
+		for event, choice in enabled(world, state):
+			entity = world.events[event].entity
+			edge = edge_id(entity, state[entity], event, choice)
+			edges.add(edge)
+			used.add(event)
+			new = apply(world, state, event, choice)
+			moved[edge] = (entity, state[entity], _step(event, choice), target(world.events[event], choice))
+			key = _key(new)
+			if key not in seen:
+				if len(seen) >= max_states:
+					whole = complete = False
+					continue
+				seen[key] = new
+				parent[key] = here
+				route[key] = [*route[here], _step(event, choice)]
+				for rule in violations(world, new):
+					broken.setdefault(rule, route[key])
+				queue.append(new)
+			following.add(key)
+		if whole:
+			after[here] = following
 	dead = _dead_ends(world, seen, parent, after)
 
 	states = {(name, value) for state in seen.values() for name, value in state.items() if value is not None}
-	unreachable = [
-		(name, value)
-		for name, entity in world.entities.items()
-		for value in entity.states
-		if (name, value) not in states
-	]
-
-	@lru_cache(maxsize=None)
-	def count(key: tuple, left: int) -> int:
-		state = dict(key)
-		moves = enabled(world, state)
-		if left == 0 or not moves:
-			return 1
-		return sum(count(_key(apply(world, state, event, choice)), left - 1) for event, choice in moves)
-
+	missing = [(name, value) for name, entity in world.entities.items() for value in entity.states if (name, value) not in states]
+	unused = sorted(set(world.events) - used)
 	return Tree(
 		depth=depth,
-		paths=count(_key(first), depth),
+		paths=_count_paths(world, first, depth),
 		edges=edges,
 		moves=moved,
 		states=states,
 		dead_ends=[seen[key] for key, _ in dead],
-		unreachable=unreachable,
-		unused_events=sorted(set(world.events) - used),
+		unreachable=missing if complete else [],
+		unused_events=unused if complete else [],
 		broken=broken,
 		dead_end_paths=[route[key] for key, _ in dead],
 		stuck=[[f"{name}:{seen[key][name]}" for name in names] for key, names in dead],
+		complete=complete,
+		situations=len(seen),
+		not_checked=[] if complete else missing,
+		events_not_checked=[] if complete else unused,
 	)
+
+
+def _count_paths(world: World, first: dict, depth: int) -> int:
+	"""Paths up to a depth: those that end earlier, plus those still going when it is reached."""
+	ended, ways, following = 0, Counter({_key(first): 1}), {}
+	for _level in range(depth):
+		longer = Counter()
+		for key, count in ways.items():
+			if key not in following:
+				state = dict(key)
+				following[key] = [_key(apply(world, state, event, choice)) for event, choice in enabled(world, state)]
+			if not following[key]:
+				ended += count
+			for new in following[key]:
+				longer[new] += count
+		ways = longer
+	return ended + sum(ways.values())
 
 
 def _step(event: str, choice: dict) -> str:
@@ -98,7 +114,7 @@ def _step(event: str, choice: dict) -> str:
 
 
 def _dead_ends(world: World, seen: dict, parent: dict, after: dict) -> list[tuple[tuple, list[str]]]:
-	"""States where an unfinished record gets stuck: nothing that can still happen moves it. A state not in `after` lies at the depth limit, so its records count as movable."""
+	"""States where an unfinished record gets stuck: nothing that can still happen moves it. A state not in `after` was not walked to the end, so its records count as movable."""
 	before = {key: set() for key in seen}
 	for key, following in after.items():
 		for new in following:
@@ -132,6 +148,10 @@ def to_json(tree: Tree) -> dict:
 		"unreachable": [f"{name}:{state}" for name, state in tree.unreachable],
 		"unused_events": tree.unused_events,
 		"broken": tree.broken,
+		"complete": tree.complete,
+		"situations": tree.situations,
+		"not_checked": [f"{name}:{state}" for name, state in tree.not_checked],
+		"events_not_checked": tree.events_not_checked,
 	}
 
 
@@ -142,7 +162,9 @@ def to_mermaid(world: World, tree: Tree) -> str:
 		lines.append(f"  subgraph {name}")
 		for state in entity.states:
 			node = f"{name}_{state}"
-			if (name, state) in tree.unreachable:
+			if (name, state) in tree.not_checked:
+				lines.append(f"    {node}[/{state}: not checked/]")
+			elif (name, state) in tree.unreachable:
 				lines.append(f"    {node}[/{state}: unreachable/]")
 			else:
 				lines.append(f"    {node}([{state}])" if state in entity.final else f"    {node}[{state}]")

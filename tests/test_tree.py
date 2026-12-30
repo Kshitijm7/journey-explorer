@@ -85,8 +85,8 @@ def test_record_that_can_move_later_is_not_a_dead_end():
 	assert tree.walk(world).dead_ends == []
 
 
-def test_record_is_not_called_stuck_when_the_depth_ran_out():
-	assert tree.walk(two_records({"also": {"Y": "q"}}), depth=0).dead_ends == []
+def test_record_is_not_called_stuck_when_the_walk_was_capped():
+	assert tree.walk(two_records({"also": {"Y": "q"}}), max_states=1).dead_ends == []
 
 
 def test_mermaid_handles_hyphens_and_values_that_are_not_text():
@@ -97,3 +97,38 @@ def test_mermaid_handles_hyphens_and_values_that_are_not_text():
 	})
 	text = tree.to_mermaid(world, tree.walk(world))
 	assert "X_a-1 -->|go[n=1]| X_b" in text and "X_a-1 -->|go[n=x,y]| X_a-1" in text
+
+
+def line(steps):
+	"""One record that moves s0 -> s1 -> ... and ends at the last state."""
+	names = [f"s{n}" for n in range(steps + 1)]
+	return from_dict({
+		"actors": ["A"],
+		"entities": {"X": {"states": names, "initial": names[0], "final": [names[-1]]}},
+		"events": {f"go{n}": {"actor": "A", "entity": "X", "from": names[n], "to": names[n + 1]} for n in range(steps)},
+	})
+
+
+def test_long_line_is_walked_to_the_end():
+	walked = tree.walk(line(12))
+	assert len(walked.edges) == 12
+	assert walked.unreachable == [] and walked.unused_events == [] and walked.complete
+
+
+def test_capped_walk_says_not_checked_and_never_unreachable():
+	walked = tree.walk(line(12), max_states=5)
+	assert not walked.complete
+	assert walked.unreachable == [] and walked.unused_events == [] and walked.dead_ends == []
+	assert ("X", "s12") in walked.not_checked and ("X", "s4") not in walked.not_checked
+	assert walked.events_not_checked == [f"go{n}" for n in (10, 11, 5, 6, 7, 8, 9)]
+
+
+def test_depth_only_limits_the_counting_of_paths(world):
+	shallow, deep = tree.walk(world, depth=1), tree.walk(world, depth=8)
+	assert (shallow.paths, deep.paths) == (2, 22) and shallow.edges == deep.edges
+
+
+def test_mermaid_draws_true_false_parameters():
+	world = two_records({"to": None, "params": {"ok": [True, False]}, "to_by": {"ok": {True: "b", False: "a"}}})
+	text = tree.to_mermaid(world, tree.walk(world))
+	assert "X_a -->|go[ok=False]| X_a" in text and "X_a -->|go[ok=True]| X_b" in text

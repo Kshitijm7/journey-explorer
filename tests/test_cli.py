@@ -76,3 +76,17 @@ def test_check_explains_a_model_too_broken_to_walk(tmp_path, capsys):
 	path.write_text(WORLD.read_text(encoding="utf-8").replace("creates: Order", "creates: Ordr"), encoding="utf-8")
 	assert main(["check", str(path)]) == 1
 	assert "event win: creates unknown entity Ordr" in capsys.readouterr().out
+
+
+def test_tree_says_when_it_stopped_early(capsys):
+	main(["tree", str(WORLD), "--max-states", "2"])
+	out = capsys.readouterr().out
+	assert "stopped after 2 situations" in out and "not checked" in out and "unreachable" not in out
+
+
+@pytest.mark.parametrize("command", ["tree", "simulate", "generate", "run", "coverage", "next"])
+def test_a_model_with_errors_is_named_not_crashed_on(tmp_path, capsys, command):
+	path = tmp_path / "world.yaml"
+	path.write_text(WORLD.read_text(encoding="utf-8").replace("full: paid}", "ful: paid}"), encoding="utf-8")
+	assert main([command, str(path)]) == 1
+	assert "event pay: to_by has no target for amount=full" in capsys.readouterr().out

@@ -121,7 +121,7 @@ def from_dict(d: dict) -> World:
 
 
 def problems(world: World) -> list[str]:
-	"""Everything wrong with the model, one plain sentence each."""
+	"""Errors in the model, one plain sentence each."""
 	found = []
 	for event in world.events.values():
 		if event.actor not in world.actors:
@@ -153,8 +153,6 @@ def problems(world: World) -> list[str]:
 			if state not in entity.states:
 				found.append(f"entity {entity.name}: unknown state {state}")
 	for rule in world.rules:
-		if not rule.ref:
-			found.append(f"rule {rule.id} has no decision ref")
 		for part in (rule.when or {}, rule.forbid or {}):
 			for name, state in part.items():
 				if name not in world.entities or state not in world.entities[name].states:
@@ -168,6 +166,11 @@ def problems(world: World) -> list[str]:
 			branches.update(edge_id(event.entity, state, event.name, choice) for choice in choices(event))
 	found += [f"sometimes: no such branch {want}" for want in world.sometimes if str(want) not in branches]
 	return found
+
+
+def warnings(world: World) -> list[str]:
+	"""What someone should look at, though the model works without it."""
+	return [f"rule {rule.id} has no decision ref" for rule in world.rules if not rule.ref]
 
 
 def _choice_problems(event: Event) -> list[str]:

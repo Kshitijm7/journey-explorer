@@ -136,7 +136,7 @@ def to_markdown(world: World, cov: Coverage, tree: Tree) -> str:
 		"",
 	]
 	if outside:
-		lines.append("Reached outside the tree (raise --depth to count them): " + ", ".join(sorted(outside)))
+		lines.append("Played outside the tree: " + ", ".join(sorted(outside)))
 	if cov.sometimes_unmet:
 		lines.append("Must happen but never did: " + ", ".join(cov.sometimes_unmet))
 	if cov.drift:

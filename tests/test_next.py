@@ -17,8 +17,8 @@ def test_failures_rank_first(world):
 
 def test_cli_check_and_tree(capsys):
 	world = str(ROOT / "examples" / "toyshop" / "world.yaml")
-	assert main(["check", world]) == 1
-	assert "rule R2 has no decision ref" in capsys.readouterr().out
+	assert main(["check", world]) == 0
+	assert "warning: rule R2 has no decision ref" in capsys.readouterr().out
 	assert main(["tree", world]) == 0
 	assert "unreachable: ['Order:returned']" in capsys.readouterr().out
 

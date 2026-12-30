@@ -32,12 +32,14 @@ def rank(
 		items += [Item(5, "test", f"never reached: {edge}") for edge in sorted(cov.unreached)]
 	for rule in world.rules:
 		watched = {*(rule.when or {}).items(), *(rule.forbid or {}).items()}
-		if watched and not watched <= tree.states:
+		if tree.complete and watched and not watched <= tree.states:
 			items.append(Item(6, "test", f"rule {rule.id} can never be broken by any path: {rule.text}"))
 	items += [Item(7, "ask", f"owner question: {d.get('question', d)}") for d in world.differs]
 	items += [Item(8, "model", f"unreachable state: {name}:{state}") for name, state in tree.unreachable]
 	items += [Item(8, "model", f"dead end: {', '.join(stuck)} in {state}") for state, stuck in zip(tree.dead_ends, tree.stuck)]
 	items += [Item(8, "model", f"event never possible: {name}") for name in tree.unused_events]
+	if not tree.complete:
+		items.append(Item(8, "model", f"the walk stopped after {tree.situations} situations; raise --max-states to check the rest"))
 	return sorted(items, key=lambda item: item.priority)
 
 

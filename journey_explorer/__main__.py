@@ -11,14 +11,15 @@ import sys
 from pathlib import Path
 
 from . import butterfly, codegen, coverage, next as next_items, simulate, tree
-from .model import load, problems
+from .model import load, problems, warnings
 
 
 def main(argv: list[str] | None = None) -> int:
 	parser = argparse.ArgumentParser(prog="journey-explorer", description="Explore every user journey through your system.")
 	parser.add_argument("command", choices=["check", "tree", "simulate", "generate", "run", "coverage", "butterfly", "next"])
 	parser.add_argument("world", help="path to world.yaml")
-	parser.add_argument("--depth", type=int, default=8, help="tree depth (default 8)")
+	parser.add_argument("--depth", type=int, default=8, help="tree: count paths up to this many steps (default 8)")
+	parser.add_argument("--max-states", type=int, default=tree.MAX_STATES, help="stop walking the model after this many situations")
 	parser.add_argument("--out", help="output file (generate: test file; tree: .json or .mmd)")
 	parser.add_argument("--log", default="journeys.jsonl", help="journey log written by the generated test")
 	parser.add_argument("--mode", default="guard", choices=["guard", "explore"])
@@ -32,13 +33,18 @@ def main(argv: list[str] | None = None) -> int:
 	test_path = args.out or world.run.get("test_path") or "test_journeys.py"
 	command = shlex.split(world.run["command"]) if world.run.get("command") else [sys.executable, "-m", "pytest", "-q", test_path]
 
+	found = problems(world)
+	if found:
+		print("\n".join(found))
+		return 1
 	if args.command == "check":
-		found = problems(world)
-		print("\n".join(found) if found else "model is consistent")
-		return 1 if found else 0
+		print("model is consistent")
+		for text in warnings(world):
+			print(f"warning: {text}")
+		return 0
 
 	if args.command == "tree":
-		walked = tree.walk(world, args.depth)
+		walked = tree.walk(world, args.depth, max_states=args.max_states)
 		if args.out and args.out.endswith(".json"):
 			Path(args.out).write_text(json.dumps(tree.to_json(walked), indent=2), encoding="utf-8")
 		elif args.out:
@@ -48,7 +54,9 @@ def main(argv: list[str] | None = None) -> int:
 		print(f"branches: {len(data['edges'])}")
 		for state, stuck, path in zip(walked.dead_ends, walked.stuck, walked.dead_end_paths):
 			print(f"dead end: {', '.join(stuck)} in {state}\n  shortest path: {' -> '.join(path) or '(start)'}")
-		for label in ("unreachable", "unused_events"):
+		if not walked.complete:
+			print(f"stopped after {walked.situations} situations; raise --max-states to go on")
+		for label in ("unreachable", "unused_events", "not_checked", "events_not_checked"):
 			if data[label]:
 				print(f"{label.replace('_', ' ')}: {data[label]}")
 		for rule, path in walked.broken.items():
@@ -75,8 +83,8 @@ def main(argv: list[str] | None = None) -> int:
 		done = subprocess.run(command, env={**os.environ, "JOURNEY_LOG": str(Path(args.log).resolve())})
 		return done.returncode
 
-	steps, warnings = coverage.read_log(args.log, world) if Path(args.log).exists() else ([], [f"no log at {args.log}"])
-	for warning in warnings:
+	steps, skipped = coverage.read_log(args.log, world) if Path(args.log).exists() else ([], [f"no log at {args.log}"])
+	for warning in skipped:
 		print(f"warning: {warning}")
 	if args.command == "butterfly":
 		if not steps:
@@ -92,18 +100,18 @@ def main(argv: list[str] | None = None) -> int:
 		found = butterfly.check(world, story, command, limit=args.limit)
 		coverage.log_mismatches(args.log, world, number, found)
 		total = len(butterfly.flips(world, story))
-		skipped = max(total - args.limit, 0)
+		left = max(total - args.limit, 0)
 		if found:
 			print("\n".join(found))
-		elif skipped:
+		elif left:
 			print(f"story {number}: every flip replayed ends where the model says")
 		else:
 			print(f"story {number}: every single flip ends where the model says")
-		if skipped:
-			print(f"{skipped} of {total} flips not checked; use --limit {total} to replay them all")
+		if left:
+			print(f"{left} of {total} flips not checked; use --limit {total} to replay them all")
 		return 1 if found else 0
 
-	walked = tree.walk(world, args.depth)
+	walked = tree.walk(world, args.depth, max_states=args.max_states)
 	cov = coverage.report(world, steps, walked)
 	if args.command == "coverage":
 		print(coverage.to_markdown(world, cov, walked))

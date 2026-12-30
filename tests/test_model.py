@@ -1,6 +1,6 @@
 import datetime
 
-from journey_explorer.model import apply, edge_id, enabled, from_dict, problems, start
+from journey_explorer.model import apply, edge_id, enabled, from_dict, problems, start, warnings
 
 
 def test_toyshop_loads(world):
@@ -19,7 +19,7 @@ def test_problems_name_the_bad_value():
 
 
 def test_rule_without_ref_is_flagged(world):
-	assert "rule R2 has no decision ref" in problems(world)
+	assert warnings(world) == ["rule R2 has no decision ref"] and problems(world) == []
 
 
 def test_order_absent_until_won(world):
@@ -72,7 +72,7 @@ def test_requires_guards_on_another_record(world):
 
 def test_requires_null_means_not_created_yet(world):
 	world.events["lose"].requires = {"Order": [None]}
-	assert problems(world) == ["rule R2 has no decision ref"]
+	assert problems(world) == []
 	assert ("lose", {}) in enabled(world, start(world))
 
 

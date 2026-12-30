@@ -43,10 +43,10 @@ def test_branches_outside_the_tree_do_not_inflate_the_percentage(world):
 		coverage.Step(1, 0, "win", "Salesperson", {}, 0, "done", {"Lead": "new", "Order": None}, won, won),
 		coverage.Step(1, 1, "pay", "Accounts", {"amount": "full"}, 0, "done", won, paid, paid),
 	]
-	walked = tree.walk(world, depth=1)
+	walked = tree.walk(world, max_states=1)
 	text = coverage.to_markdown(world, coverage.report(world, steps, walked), walked)
 	assert "Branches reached: 1 of 2 (50%)" in text
-	assert "Reached outside the tree (raise --depth to count them): Order:placed-pay[amount=full]" in text
+	assert "Played outside the tree: Order:placed-pay[amount=full]" in text
 
 
 def test_refused_step_that_changed_the_system_counts_as_drift(world):
