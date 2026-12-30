@@ -11,6 +11,7 @@ from .model import World, edge_id
 from .tree import Tree
 
 KEYS = ("story", "i", "event", "actor", "params", "pick", "outcome", "before", "after", "predicted")
+OPTIONAL = ("kind", "round", "reason")
 
 
 @dataclass
@@ -25,14 +26,23 @@ class Step:
 	before: dict
 	after: dict
 	predicted: dict
+	kind: str = "step"
+	round: str | None = None
+	reason: str | None = None
 
 
 @dataclass
 class Coverage:
+	"""Every branch of the tree stands in exactly one of drifted, reached, refused, off and unreached."""
+
+	drifted: set[str] = field(default_factory=set)
 	reached: set[str] = field(default_factory=set)
 	refused: dict[str, int] = field(default_factory=dict)
-	drift: list[Step] = field(default_factory=list)
+	off: set[str] = field(default_factory=set)
 	unreached: set[str] = field(default_factory=set)
+	reasons: dict[str, list[str]] = field(default_factory=dict)
+	outside: set[str] = field(default_factory=set)
+	drift: list[Step] = field(default_factory=list)
 	sometimes_unmet: list[str] = field(default_factory=list)
 	stories: int = 0
 
@@ -50,7 +60,7 @@ def read_log(path, world: World | None = None) -> tuple[list[Step], list[str]]:
 			if world and not _mine(item, world):
 				others.append(str(item["world"]))
 				continue
-			steps.append(Step(**{key: item[key] for key in KEYS}))
+			steps.append(Step(**{key: item[key] for key in KEYS}, **{key: item[key] for key in OPTIONAL if key in item}))
 		except (json.JSONDecodeError, KeyError, TypeError):
 			warnings.append(f"line {number} skipped: not a complete journey step")
 	if others:
@@ -68,7 +78,7 @@ def _mine(item: dict, world: World) -> bool:
 	return item.get("world") is None or item["world"] == world.run.get("adapter")
 
 
-def _records(path, key: str, world: World) -> list[dict]:
+def records(path, key: str, world: World) -> list[dict]:
 	"""Lines of this world's log that hold this key instead of a journey step."""
 	found = []
 	for line in Path(path).read_text(encoding="utf-8").splitlines():
@@ -84,7 +94,7 @@ def _records(path, key: str, world: World) -> list[dict]:
 def read_findings(path, world: World) -> list[str]:
 	"""What the last run found, one per distinct problem, each with its shortest story."""
 	shortest = {}
-	for item in _records(path, "finding", world):
+	for item in records(path, "finding", world):
 		text = item["finding"]
 		problem = text.split("\n", 1)[0]
 		if problem not in shortest or text.count(" -> ") < shortest[problem].count(" -> "):
@@ -99,7 +109,7 @@ def log_mismatches(path, world: World, story: int, found: list[str]) -> None:
 
 
 def read_mismatches(path, world: World) -> list[str]:
-	latest = {item["story"]: item["butterfly"] for item in _records(path, "butterfly", world)}
+	latest = {item["story"]: item["butterfly"] for item in records(path, "butterfly", world)}
 	return [f"story {story}, {text}" for story, found in latest.items() for text in found]
 
 
@@ -110,39 +120,62 @@ def edge_of(world: World, step: Step) -> str:
 
 def report(world: World, steps: list[Step], tree: Tree) -> Coverage:
 	cov = Coverage(stories=len({step.story for step in steps}))
-	refused = Counter()
+	done, drifted, off, refused, reasons = set(), set(), set(), Counter(), {}
 	for step in steps:
 		edge = edge_of(world, step)
-		if step.outcome != "done":
-			refused[edge] += 1
-		if any(step.after.get(key) != value for key, value in step.predicted.items()):
+		if step.kind == "off":
+			off.add(edge)
+		elif any(step.after.get(key) != value for key, value in step.predicted.items()):
 			cov.drift.append(step)
+			drifted.add(edge)
 		elif step.outcome == "done":
-			cov.reached.add(edge)
-	cov.refused = dict(refused)
-	cov.unreached = set(tree.edges) - cov.reached
+			done.add(edge)
+		else:
+			refused[edge] += 1
+			if step.reason:
+				reasons.setdefault(edge, Counter())[step.reason] += 1
+	left = set(tree.edges)
+	cov.drifted = left & drifted
+	left -= drifted
+	cov.reached = left & done
+	left -= done
+	cov.refused = {edge: refused[edge] for edge in sorted(left & set(refused))}
+	cov.reasons = {edge: [text for text, _ in reasons[edge].most_common(3)] for edge in cov.refused if edge in reasons}
+	left -= set(refused)
+	cov.off = left & off
+	cov.unreached = left - off
+	cov.outside = (done | drifted) - tree.edges
 	cov.sometimes_unmet = [
-		want for want in world.sometimes if not any(edge == want or edge.startswith(want + "[") for edge in cov.reached)
+		want for want in world.sometimes if not any(edge == want or edge.startswith(want + "[") for edge in done)
 	]
 	return cov
 
 
+def summary(cov: Coverage, tree: Tree) -> str:
+	"""The honest count: what exists, and what became of it."""
+	exist = f"{len(tree.edges)} branches exist" if tree.complete else f"at least {len(tree.edges)} branches exist (the model was not walked to the end)"
+	return (
+		f"Stories: {cov.stories}, attempts to shorten a failure included.\n"
+		f"{exist}: {len(cov.reached)} played ({100 * len(cov.reached) // (len(tree.edges) or 1)}%), {len(cov.drifted)} drifted, "
+		f"{len(cov.refused)} always refused, {len(cov.off)} switched off, {len(cov.unreached)} never tried."
+	)
+
+
+def refusal(cov: Coverage, edge: str) -> str:
+	why = cov.reasons.get(edge)
+	return f"{edge} x{cov.refused[edge]}" + (f" ({'; '.join(why)})" if why else "")
+
+
 def to_markdown(world: World, cov: Coverage, tree: Tree) -> str:
-	total = len(tree.edges) or 1
-	reached, outside = cov.reached & tree.edges, cov.reached - tree.edges
-	lines = [
-		f"Stories: {cov.stories}. Branches reached: {len(reached)} of {len(tree.edges)} "
-		f"({100 * len(reached) // total}%).",
-		"",
-	]
-	if outside:
-		lines.append("Played outside the tree: " + ", ".join(sorted(outside)))
-	if cov.sometimes_unmet:
-		lines.append("Must happen but never did: " + ", ".join(cov.sometimes_unmet))
-	if cov.drift:
-		lines.append(f"Drift (real state differs from the model): {len(cov.drift)} steps")
-	if cov.refused:
-		lines.append("Refused by the system: " + ", ".join(f"{edge} x{n}" for edge, n in sorted(cov.refused.items())))
-	if cov.unreached:
-		lines.append("Never reached: " + ", ".join(sorted(cov.unreached)))
+	lines = [summary(cov, tree), ""]
+	for label, entries in (
+		("Must happen but never did", cov.sometimes_unmet),
+		("Drifted (the real state differs from the model)", sorted(cov.drifted)),
+		("Always refused", [refusal(cov, edge) for edge in cov.refused]),
+		("Switched off by the adapter", sorted(cov.off)),
+		("Never tried", sorted(cov.unreached)),
+		("Played outside the tree", sorted(cov.outside)),
+	):
+		if entries:
+			lines.append(f"{label}: " + ", ".join(entries))
 	return "\n".join(lines)

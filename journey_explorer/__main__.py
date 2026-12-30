@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
+import random
 import shlex
 import subprocess
 import sys
@@ -27,7 +29,9 @@ def main(argv: list[str] | None = None) -> int:
 	parser.add_argument("--steps", type=int, default=12, help="steps per story")
 	parser.add_argument("--story", type=int, help="butterfly: which story in the log (default: the longest)")
 	parser.add_argument("--limit", type=int, default=20, help="butterfly: how many flips to replay (default 20)")
+	parser.add_argument("--seed", type=int, help="run, simulate: repeat the random stories of an earlier run")
 	args = parser.parse_args(argv)
+	seed = random.randrange(1_000_000) if args.seed is None else args.seed
 
 	world = load(args.world)
 	test_path = args.out or world.run.get("test_path") or "test_journeys.py"
@@ -39,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
 		return 1
 	if args.command == "check":
 		print("model is consistent")
-		for text in warnings(world):
+		for text in [*warnings(world), *_unchecked_rules(world)]:
 			print(f"warning: {text}")
 		return 0
 
@@ -64,13 +68,20 @@ def main(argv: list[str] | None = None) -> int:
 		return 1 if walked.broken else 0
 
 	if args.command == "simulate":
-		result = simulate.run(world, max_examples=200 if args.examples is None else args.examples, steps=args.steps)
-		if result.failure is None:
-			print(f"model rules hold; {len(result.edges)} branches visited")
-			return 0
-		print(f"model breaks its own rule: {result.message}")
-		print("shortest story: " + " -> ".join(f"{e}{c or ''}" for e, c in result.failure))
-		return 1
+		walked = tree.walk(world, args.depth, max_states=args.max_states)
+		examples = 200 if args.examples is None else args.examples
+		result = simulate.run(world, max_examples=examples, steps=args.steps, seed=seed)
+		print(f"seed {seed} (repeat with --seed {seed})")
+		if result.failure is not None:
+			print(f"model breaks its own rule: {result.message}")
+			print("shortest story: " + (" -> ".join(f"{e}{c or ''}" for e, c in result.failure) or "(start)"))
+			return 1
+		print(f"model rules hold; {len(result.edges)} of {len(walked.edges)} branches played. Stories that reached each:")
+		for edge in sorted(walked.edges, key=lambda edge: (result.reached.get(edge, 0), edge)):
+			print(f"{result.reached.get(edge, 0):6} {edge}")
+		if result.unmet:
+			print("must happen but never did: " + ", ".join(result.unmet))
+		return 1 if result.unmet else 0
 
 	if args.command == "generate":
 		examples = 50 if args.examples is None else args.examples
@@ -80,7 +91,13 @@ def main(argv: list[str] | None = None) -> int:
 
 	if args.command == "run":
 		Path(args.log).unlink(missing_ok=True)
-		done = subprocess.run(command, env={**os.environ, "JOURNEY_LOG": str(Path(args.log).resolve())})
+		done = subprocess.run(command, env={**os.environ, "JOURNEY_LOG": str(Path(args.log).resolve()), "JOURNEY_SEED": str(seed)})
+		print(f"seed {seed} (repeat with --seed {seed})")
+		if Path(args.log).exists():
+			walked = tree.walk(world, args.depth, max_states=args.max_states)
+			print(coverage.summary(coverage.report(world, coverage.read_log(args.log, world)[0], walked), walked))
+		else:
+			print(f"no log at {args.log}: no step was played")
 		return done.returncode
 
 	steps, skipped = coverage.read_log(args.log, world) if Path(args.log).exists() else ([], [f"no log at {args.log}"])
@@ -122,6 +139,29 @@ def main(argv: list[str] | None = None) -> int:
 		failures, mismatches = coverage.read_findings(args.log, world), coverage.read_mismatches(args.log, world)
 	print(next_items.to_markdown(next_items.rank(world, walked, cov, failures, mismatches)))
 	return 0
+
+
+def _unchecked_rules(world) -> list[str]:
+	"""Rules that would pass for ever because neither the model nor the adapter checks them."""
+	left = [rule.id for rule in world.rules if not (rule.when and rule.forbid)]
+	name = world.run.get("adapter")
+	if not left:
+		return []
+	if not name:
+		return ["rules not verified: run.adapter is not set"]
+	folder = os.getcwd()
+	sys.path.insert(0, folder)
+	try:
+		module, _, cls = name.partition(":")
+		rules = getattr(getattr(importlib.import_module(module), cls)(), "rules", None)
+		checked = {str(rule) for rule in rules()} if rules else None
+	except Exception as error:
+		return [f"rules not verified: cannot load {name} ({type(error).__name__}: {error})"]
+	finally:
+		sys.path.remove(folder)
+	if checked is None:
+		return ["rules not verified: the adapter has no rules() that lists what it checks"]
+	return [f"nobody checks rule {rule}" for rule in left if rule not in checked]
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .coverage import Coverage
+from .coverage import Coverage, edge_of, refusal
 from .model import World
 from .tree import Tree
 
@@ -27,9 +27,14 @@ def rank(
 	items += [Item(1, "model", f"model breaks {rule}: {' -> '.join(path) or '(start)'}") for rule, path in tree.broken.items()]
 	items += [Item(2, "fix", f"butterfly: {text}") for text in mismatches or []]
 	if cov:
-		items += [Item(3, "fix", f"drift: {step.event} in story {step.story}, step {step.i + 1}") for step in cov.drift]
+		first = {}
+		for step in cov.drift:
+			first.setdefault(edge_of(world, step), step)
+		items += [Item(3, "fix", f"drift: {edge}, first in story {step.story}, step {step.i + 1}") for edge, step in first.items()]
 		items += [Item(4, "test", f"must happen but never did: {want}") for want in cov.sometimes_unmet]
-		items += [Item(5, "test", f"never reached: {edge}") for edge in sorted(cov.unreached)]
+		items += [Item(5, "test", f"always refused: {refusal(cov, edge)}") for edge in cov.refused]
+		items += [Item(5, "test", f"switched off by the adapter: {edge}") for edge in sorted(cov.off)]
+		items += [Item(5, "test", f"never tried: {edge}") for edge in sorted(cov.unreached)]
 	for rule in world.rules:
 		watched = {*(rule.when or {}).items(), *(rule.forbid or {}).items()}
 		if tree.complete and watched and not watched <= tree.states:

@@ -1,14 +1,51 @@
-"""Run the model alone as random stories, checking its declarative rules. No real system needed."""
+"""Run the generated test against the model itself. No real system needed, and one way of picking, not two."""
 
 from __future__ import annotations
 
+import importlib.util
+import os
+import tempfile
+from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 
-from hypothesis import HealthCheck, settings
-from hypothesis import strategies as st
-from hypothesis.stateful import RuleBasedStateMachine, invariant, rule, run_state_machine_as_test
+from . import codegen, coverage, tree
+from .model import World, apply, start, violations
 
-from .model import World, apply, edge_id, enabled, start, violations
+
+class ModelAdapter:
+	"""A system that does exactly what the model says and refuses nothing."""
+
+	world: World
+
+	def setup(self):
+		pass
+
+	def initial(self):
+		self.state = start(self.world)
+
+	def enabled(self, event):
+		return True
+
+	def act(self, event, actor, params, pick):
+		self.state = apply(self.world, self.state, event, params)
+		return "done"
+
+	def observe(self):
+		return dict(self.state)
+
+	def check(self, rule_id):
+		return []
+
+	def drain(self):
+		pass
+
+	def leftovers(self):
+		return []
+
+	def teardown(self):
+		pass
 
 
 @dataclass
@@ -16,45 +53,54 @@ class SimResult:
 	failure: list[tuple[str, dict]] | None = None
 	message: str | None = None
 	edges: set[str] = field(default_factory=set)
+	reached: dict[str, int] = field(default_factory=dict)  # branch: how many stories played it
+	unmet: list[str] = field(default_factory=list)
 
 
-def run(world: World, max_examples: int = 200, steps: int = 20) -> SimResult:
-	result = SimResult()
+def run(world: World, max_examples: int = 200, steps: int = 12, seed: int = 0) -> SimResult:
+	ModelAdapter.world = world
+	with tempfile.TemporaryDirectory() as folder:
+		test, log = Path(folder) / "simulated_journeys.py", Path(folder) / "journeys.jsonl"
+		log.touch()
+		codegen.generate(
+			world, test, adapter=f"{__name__}:ModelAdapter", max_examples=max_examples, steps=steps, base_class="unittest:TestCase"
+		)
+		with _environment(JOURNEY_LOG=str(log), JOURNEY_SEED=str(seed), JOURNEY_REPLAY=None):
+			spec = importlib.util.spec_from_file_location("simulated_journeys", test)
+			module = importlib.util.module_from_spec(spec)
+			spec.loader.exec_module(module)
+			try:
+				module.TestJourneys("test_journeys").debug()
+			except AssertionError:
+				pass  # the log tells what happened
+		played, _ = coverage.read_log(log, world)
+		broken = coverage.records(log, "finding", world)
 
-	class ModelStories(RuleBasedStateMachine):
-		def __init__(self):
-			super().__init__()
-			self.state = start(world)
-			self.story = []
-
-		@rule(data=st.data())
-		def step(self, data):
-			moves = enabled(world, self.state)
-			if not moves:
-				return
-			event, choice = data.draw(st.sampled_from(moves), label="move")
-			entity = world.events[event].entity
-			result.edges.add(edge_id(entity, self.state[entity], event, choice))
-			self.state = apply(world, self.state, event, choice)
-			self.story.append((event, choice))
-
-		@invariant()
-		def rules_hold(self):
-			broken = violations(world, self.state)
-			if broken:
-				result.failure, result.message = list(self.story), "; ".join(broken)
-				raise AssertionError(result.message)
-
-	config = settings(
-		max_examples=max_examples,
-		stateful_step_count=steps,
-		deadline=None,
-		derandomize=True,
-		database=None,
-		suppress_health_check=list(HealthCheck),
-	)
-	try:
-		run_state_machine_as_test(ModelStories, settings=config)
-	except AssertionError:
-		pass
+	reached = Counter(edge for _, edge in {(step.story, coverage.edge_of(world, step)) for step in played})
+	result = SimResult(edges=set(reached), reached=dict(reached))
+	if broken:
+		story = [step for step in played if step.story == broken[-1]["story"]]
+		result.failure = [(step.event, step.params) for step in story]
+		result.message = "; ".join(violations(world, story[-1].after if story else start(world))) or broken[-1]["finding"]
+	else:
+		result.unmet = coverage.report(world, played, tree.walk(world)).sometimes_unmet
 	return result
+
+
+@contextmanager
+def _environment(**wanted):
+	"""Set variables for a while; None removes one."""
+	before = {name: os.environ.get(name) for name in wanted}
+	try:
+		_set(wanted)
+		yield
+	finally:
+		_set(before)
+
+
+def _set(variables: dict) -> None:
+	for name, value in variables.items():
+		if value is None:
+			os.environ.pop(name, None)
+		else:
+			os.environ[name] = value

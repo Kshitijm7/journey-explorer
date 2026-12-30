@@ -14,7 +14,7 @@ from .model import World, apply, choices, enabled, start
 
 
 def story_of(steps: list[Step], story: int) -> list[Step]:
-	return sorted((step for step in steps if step.story == story), key=lambda step: step.i)
+	return sorted((step for step in steps if step.story == story and step.kind == "step"), key=lambda step: step.i)
 
 
 def flips(world: World, story: list[Step]) -> list[tuple[int, dict]]:

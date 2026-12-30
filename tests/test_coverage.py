@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from journey_explorer import coverage, tree
 
 
@@ -45,7 +47,7 @@ def test_branches_outside_the_tree_do_not_inflate_the_percentage(world):
 	]
 	walked = tree.walk(world, max_states=1)
 	text = coverage.to_markdown(world, coverage.report(world, steps, walked), walked)
-	assert "Branches reached: 1 of 2 (50%)" in text
+	assert "at least 2 branches exist" in text and "1 played (50%)" in text
 	assert "Played outside the tree: Order:placed-pay[amount=full]" in text
 
 
@@ -81,3 +83,49 @@ def test_butterfly_results_of_another_world_are_left_out(world, tmp_path):
 def test_generated_test_marks_its_log_lines_with_its_world(run_shop, world):
 	_, _, log = run_shop("refund")
 	assert {json.loads(line).get("world") for line in log.read_text().splitlines()} == {world.run["adapter"]}
+
+
+PAID, PART = {"Lead": "won", "Order": "paid"}, {"Lead": "won", "Order": "part_paid"}
+PLACED, SHIPPED = {"Lead": "won", "Order": "placed"}, {"Lead": "won", "Order": "shipped"}
+PAY = {"amount": "full"}
+
+
+def step(event, outcome, before, after, predicted=None, params=None, **extra):
+	return coverage.Step(1, 0, event, "A", params or {}, 0, outcome, before, after, predicted or after, **extra)
+
+
+DRIFTED = step("pay", "done", PLACED, PART, PAID, PAY)
+PLAYED = step("pay", "done", PLACED, PAID, params=PAY)
+REFUSED = step("pay", "refused", PLACED, PLACED, params=PAY, reason="till closed")
+OFF = step("pay", "off", PLACED, PLACED, params=PAY, kind="off")
+
+
+@pytest.mark.parametrize("steps, where", [
+	([OFF, REFUSED, PLAYED, DRIFTED], "drifted"),
+	([OFF, REFUSED, PLAYED], "reached"),
+	([OFF, REFUSED], "refused"),
+	([OFF], "off"),
+	([], "unreached"),
+])
+def test_each_branch_stands_in_exactly_one_list(world, steps, where):
+	walked = tree.walk(world)
+	cov = coverage.report(world, steps, walked)
+	lists = {name: set(getattr(cov, name)) for name in ("drifted", "reached", "refused", "off", "unreached")}
+	assert [name for name, edges in lists.items() if "Order:placed-pay[amount=full]" in edges] == [where]
+	assert sum(map(len, lists.values())) == len(walked.edges)
+
+
+def test_at_most_three_reasons_most_frequent_first(world):
+	steps = [step("ship", "refused", PAID, PAID, reason=reason) for reason in "abbccddd"]
+	assert coverage.report(world, steps, tree.walk(world)).reasons == {"Order:paid-ship": ["d", "b", "c"]}
+
+
+def test_switched_off_step_does_not_meet_a_sometimes(world):
+	assert coverage.report(world, [step("deliver", "off", SHIPPED, SHIPPED, kind="off")], tree.walk(world)).sometimes_unmet
+
+
+def test_log_without_the_new_keys_still_loads(tmp_path):
+	log = tmp_path / "log.jsonl"
+	log.write_text(json.dumps(dict.fromkeys(coverage.KEYS, 0)), encoding="utf-8")
+	steps, warnings = coverage.read_log(log)
+	assert not warnings and (steps[0].kind, steps[0].round) == ("step", None)

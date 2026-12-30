@@ -61,3 +61,8 @@ def test_recorded_refusal_does_not_carry_over_to_another_state(world):
 	steps[1].params = {"amount": "part"}
 	path = butterfly.predict(world, steps, 1, {"amount": "full"})
 	assert path[2]["Order"] == "shipped"
+
+
+def test_only_real_steps_belong_to_a_story():
+	off = Step(1, 3, "deliver", "Courier", {}, 0, "off", {}, {}, {}, kind="off")
+	assert butterfly.story_of([*story(), off], 1) == story()

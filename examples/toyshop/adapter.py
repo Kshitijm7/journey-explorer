@@ -1,5 +1,7 @@
 """How journey-explorer talks to the toy shop. Write one of these for your own system."""
 
+import os
+
 from .shop import Refused, Shop
 
 
@@ -11,18 +13,21 @@ class ShopAdapter:
 		self.shop = Shop()
 
 	def enabled(self, event):
-		# The courier service is switched off in this example, so delivery never happens.
-		return event != "deliver"
+		# The courier is switched off unless you ask for it, so you can see a step that must happen and never does.
+		return event != "deliver" or os.environ.get("TOYSHOP_COURIER") == "on"
 
 	def act(self, event, actor, params, pick):
 		try:
 			getattr(self.shop, event)(**params)
-		except Refused:
-			return "refused"
+		except Refused as why:
+			return "refused", str(why)
 		return "done"
 
 	def observe(self):
 		return {"Lead": self.shop.lead, "Order": self.shop.order}
+
+	def rules(self):
+		return ["R2"]
 
 	def check(self, rule_id):
 		if rule_id == "R2" and self.shop.order == "cancelled" and self.shop.money:
