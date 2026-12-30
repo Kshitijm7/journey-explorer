@@ -16,7 +16,7 @@ Read the output:
 - **paths**: distinct journeys up to the depth.
 - **branches**: every (entity, from-state, event, choice). Coverage counts against this list.
 - **unreachable**: a state no event leads to. Either the model is missing an event or the state is dead in the product.
-- **dead ends**: a reachable state where a record is not finished and nothing can move it. Ask the owner who clears it.
+- **dead ends**: a reachable state where a record is not finished and nothing can move it, even if other records still move. The stuck record is named. Ask the owner who clears it.
 - **unused events**: an event whose `from` state is never reached.
 - **model breaks**: a rule with `when` plus `forbid` that some reachable state breaks, with the shortest path to it. Every reachable state up to the depth is checked, not a random sample. Either a guard is missing from the model or the rule is wrong; ask the owner which.
 

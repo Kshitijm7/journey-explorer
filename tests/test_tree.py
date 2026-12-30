@@ -1,6 +1,7 @@
 import time
 
 from journey_explorer import tree
+from journey_explorer.model import from_dict
 
 
 def test_unreachable_state_found(world):
@@ -49,3 +50,40 @@ def test_dead_end_has_its_path(world):
 	walked = tree.walk(world)
 	at = walked.dead_ends.index({"Lead": "won", "Order": "paid"})
 	assert walked.dead_end_paths[at] == ["win", "pay[amount=full]"]
+
+
+def two_records(event, **extra):
+	return from_dict({
+		"actors": ["A"],
+		"entities": {
+			"X": {"states": ["a", "b"], "initial": "a", "final": ["b"]},
+			"Y": {"states": ["p", "q"], "initial": "p", "final": ["q"]},
+		},
+		"events": {"go": {"actor": "A", "entity": "X", "from": "a", "to": "b", **event}},
+		**extra,
+	})
+
+
+def test_rule_broken_by_the_starting_state_is_found():
+	world = two_records({}, rules=[{"id": "R", "text": "no", "ref": "x", "when": {"X": "a"}, "forbid": {"Y": "p"}}])
+	assert tree.walk(world).broken == {"R: no": []}
+
+
+def test_record_stuck_while_another_still_moves_is_a_dead_end():
+	walked = tree.walk(two_records({"to": "a"}))
+	assert walked.dead_ends == [{"X": "a", "Y": "p"}]
+	assert walked.stuck == [["X:a", "Y:p"]]
+
+
+def test_stuck_record_is_reported_once_where_it_gets_stuck():
+	walked = tree.walk(two_records({}))
+	assert walked.dead_ends == [{"X": "a", "Y": "p"}] and walked.stuck == [["Y:p"]]
+
+
+def test_record_that_can_move_later_is_not_a_dead_end():
+	world = two_records({"also": {"Y": "q"}})
+	assert tree.walk(world).dead_ends == []
+
+
+def test_record_is_not_called_stuck_when_the_depth_ran_out():
+	assert tree.walk(two_records({"also": {"Y": "q"}}), depth=0).dead_ends == []

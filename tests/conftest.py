@@ -21,9 +21,9 @@ def world():
 def run_shop(tmp_path, world):
 	"""Generate the toy shop test, run it with the given bugs, return (exit code, output, log path)."""
 
-	def go(bugs="", mode="guard", examples=60):
+	def go(bugs="", mode="guard", examples=60, adapter=None):
 		test = ROOT / "examples" / "toyshop" / f"test_gen_{os.getpid()}.py"
-		codegen.generate(world, test, mode=mode, max_examples=examples, steps=12)
+		codegen.generate(world, test, adapter=adapter, mode=mode, max_examples=examples, steps=12)
 		log = tmp_path / "journeys.jsonl"
 		env = {**os.environ, "SHOP_BUGS": bugs, "JOURNEY_LOG": str(log)}
 		try:

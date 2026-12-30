@@ -24,4 +24,4 @@ description: Write or update the world.yaml for journey-explorer. Use when start
 2. Read the code's states and guards to fill gaps. Where code and owner disagree, add a `differs` entry; do not pick a side.
 3. Every rule gets a `ref` to the owner decision. A rule with no ref is a question.
 4. Run `journey-explorer check world.yaml` until it prints `model is consistent` (or only lists rules waiting for a ref).
-5. Write the adapter: `setup`, `initial`, `enabled(event)`, `act(event, actor, params, pick)` returning `done` or `refused`, `observe()` returning `{entity: state}`, `check(rule_id)` returning the rows that break it, `drain`, `leftovers`, `teardown`. The adapter acts through the same functions the screens call, as the named actor.
+5. Write the adapter: `setup`, `initial`, `enabled(event)`, `act(event, actor, params, pick)` returning `done` or `refused` (any other value fails the run), `observe()` returning `{entity: state}`, `check(rule_id)` returning the rows that break it, `drain`, `leftovers`, `teardown`. The adapter acts through the same functions the screens call, as the named actor.

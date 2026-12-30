@@ -22,9 +22,10 @@ def main(argv: list[str] | None = None) -> int:
 	parser.add_argument("--out", help="output file (generate: test file; tree: .json or .mmd)")
 	parser.add_argument("--log", default="journeys.jsonl", help="journey log written by the generated test")
 	parser.add_argument("--mode", default="guard", choices=["guard", "explore"])
-	parser.add_argument("--examples", type=int, default=50, help="stories per run")
+	parser.add_argument("--examples", type=int, help="stories per run (default: generate 50, simulate 200)")
 	parser.add_argument("--steps", type=int, default=12, help="steps per story")
 	parser.add_argument("--story", type=int, help="butterfly: which story in the log (default: the longest)")
+	parser.add_argument("--limit", type=int, default=20, help="butterfly: how many flips to replay (default 20)")
 	args = parser.parse_args(argv)
 
 	world = load(args.world)
@@ -45,17 +46,17 @@ def main(argv: list[str] | None = None) -> int:
 		data = tree.to_json(walked)
 		print(f"paths up to depth {args.depth}: {data['paths']}")
 		print(f"branches: {len(data['edges'])}")
-		for state, path in zip(walked.dead_ends, walked.dead_end_paths):
-			print(f"dead end: {state}\n  shortest path: {' -> '.join(path)}")
+		for state, stuck, path in zip(walked.dead_ends, walked.stuck, walked.dead_end_paths):
+			print(f"dead end: {', '.join(stuck)} in {state}\n  shortest path: {' -> '.join(path) or '(start)'}")
 		for label in ("unreachable", "unused_events"):
 			if data[label]:
 				print(f"{label.replace('_', ' ')}: {data[label]}")
 		for rule, path in walked.broken.items():
-			print(f"model breaks {rule}\n  shortest path: {' -> '.join(path)}")
+			print(f"model breaks {rule}\n  shortest path: {' -> '.join(path) or '(start)'}")
 		return 1 if walked.broken else 0
 
 	if args.command == "simulate":
-		result = simulate.run(world, steps=args.steps)
+		result = simulate.run(world, max_examples=200 if args.examples is None else args.examples, steps=args.steps)
 		if result.failure is None:
 			print(f"model rules hold; {len(result.edges)} branches visited")
 			return 0
@@ -64,7 +65,8 @@ def main(argv: list[str] | None = None) -> int:
 		return 1
 
 	if args.command == "generate":
-		path = codegen.generate(world, test_path, mode=args.mode, max_examples=args.examples, steps=args.steps)
+		examples = 50 if args.examples is None else args.examples
+		path = codegen.generate(world, test_path, mode=args.mode, max_examples=examples, steps=args.steps)
 		print(f"wrote {path}")
 		return 0
 
@@ -86,12 +88,31 @@ def main(argv: list[str] | None = None) -> int:
 		if not steps:
 			print("no stories in the log; run first")
 			return 1
-		number = args.story or max({s.story for s in steps}, key=lambda n: len(butterfly.story_of(steps, n)))
-		found = butterfly.check(world, butterfly.story_of(steps, number), command)
-		print("\n".join(found) if found else f"story {number}: every single flip ends where the model says")
+		number = args.story
+		if number is None:
+			number = max({s.story for s in steps}, key=lambda n: len(butterfly.story_of(steps, n)))
+		story = butterfly.story_of(steps, number)
+		if not story:
+			print(f"no story {number} in the log")
+			return 1
+		found = butterfly.check(world, story, command, limit=args.limit)
+		coverage.log_mismatches(args.log, world, number, found)
+		total = len(butterfly.flips(world, story))
+		skipped = max(total - args.limit, 0)
+		if found:
+			print("\n".join(found))
+		elif skipped:
+			print(f"story {number}: every flip replayed ends where the model says")
+		else:
+			print(f"story {number}: every single flip ends where the model says")
+		if skipped:
+			print(f"{skipped} of {total} flips not checked; use --limit {total} to replay them all")
 		return 1 if found else 0
 
-	print(next_items.to_markdown(next_items.rank(world, walked, cov)))
+	failures, mismatches = [], []
+	if Path(args.log).exists():
+		failures, mismatches = coverage.read_findings(args.log, world), coverage.read_mismatches(args.log, world)
+	print(next_items.to_markdown(next_items.rank(world, walked, cov, failures, mismatches)))
 	return 0
 
 

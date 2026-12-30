@@ -19,6 +19,7 @@ class Tree:
 	unused_events: list[str] = field(default_factory=list)
 	broken: dict[str, list[str]] = field(default_factory=dict)
 	dead_end_paths: list[list[str]] = field(default_factory=list)
+	stuck: list[list[str]] = field(default_factory=list)
 
 
 def _key(state: dict) -> tuple:
@@ -29,21 +30,23 @@ def walk(world: World, depth: int = 8, start_state: dict | None = None) -> Tree:
 	first = start_state or start(world)
 	seen = {_key(first): first}
 	route = {_key(first): []}
-	broken = {}
+	broken = {rule: [] for rule in violations(world, first)}
+	parent, after = {_key(first): None}, {}
 	frontier = [first]
-	edges, used, dead = set(), set(), []
+	edges, used = set(), set()
 	for _level in range(depth):
 		nxt = []
 		for state in frontier:
 			moves = enabled(world, state)
-			if not moves and _open(world, state):
-				dead.append(state)
+			after[_key(state)] = set()
 			for event, choice in moves:
 				entity = world.events[event].entity
 				edges.add(edge_id(entity, state[entity], event, choice))
 				used.add(event)
 				new = apply(world, state, event, choice)
+				after[_key(state)].add(_key(new))
 				if _key(new) not in seen:
+					parent[_key(new)] = _key(state)
 					seen[_key(new)] = new
 					route[_key(new)] = [*route[_key(state)], _step(event, choice)]
 					for rule in violations(world, new):
@@ -51,8 +54,9 @@ def walk(world: World, depth: int = 8, start_state: dict | None = None) -> Tree:
 					nxt.append(new)
 		frontier = nxt
 	for state in frontier:
-		if not enabled(world, state) and _open(world, state):
-			dead.append(state)
+		if not enabled(world, state):
+			after[_key(state)] = set()
+	dead = _dead_ends(world, seen, parent, after)
 
 	states = {(name, value) for state in seen.values() for name, value in state.items() if value is not None}
 	unreachable = [
@@ -75,11 +79,12 @@ def walk(world: World, depth: int = 8, start_state: dict | None = None) -> Tree:
 		paths=count(_key(first), depth),
 		edges=edges,
 		states=states,
-		dead_ends=_unique(dead),
+		dead_ends=[seen[key] for key, _ in dead],
 		unreachable=unreachable,
 		unused_events=sorted(set(world.events) - used),
 		broken=broken,
-		dead_end_paths=[route[_key(state)] for state in _unique(dead)],
+		dead_end_paths=[route[key] for key, _ in dead],
+		stuck=[[f"{name}:{seen[key][name]}" for name in names] for key, names in dead],
 	)
 
 
@@ -88,16 +93,28 @@ def _step(event: str, choice: dict) -> str:
 	return event + (f"[{suffix}]" if suffix else "")
 
 
-def _open(world: World, state: dict) -> bool:
-	return any(value is not None and value not in world.entities[name].final for name, value in state.items())
-
-
-def _unique(states: list[dict]) -> list[dict]:
-	out, keys = [], set()
-	for state in states:
-		if _key(state) not in keys:
-			keys.add(_key(state))
-			out.append(state)
+def _dead_ends(world: World, seen: dict, parent: dict, after: dict) -> list[tuple[tuple, list[str]]]:
+	"""States where an unfinished record gets stuck: nothing that can still happen moves it. A state not in `after` lies at the depth limit, so its records count as movable."""
+	before = {key: set() for key in seen}
+	for key, following in after.items():
+		for new in following:
+			before[new].add(key)
+	stuck = {key: [] for key in seen}
+	for name, entity in world.entities.items():
+		movable = {key for key in seen if key not in after or any(seen[new][name] != seen[key][name] for new in after[key])}
+		queue = list(movable)
+		while queue:
+			for key in before[queue.pop()] - movable:
+				movable.add(key)
+				queue.append(key)
+		for key, state in seen.items():
+			if key not in movable and state[name] is not None and state[name] not in entity.final:
+				stuck[key].append(name)
+	out = []
+	for key, names in stuck.items():
+		new = [name for name in names if parent[key] is None or name not in stuck[parent[key]]]
+		if new:
+			out.append((key, new))
 	return out
 
 
@@ -107,6 +124,7 @@ def to_json(tree: Tree) -> dict:
 		"paths": tree.paths,
 		"edges": sorted(tree.edges),
 		"dead_ends": tree.dead_ends,
+		"stuck": tree.stuck,
 		"unreachable": [f"{name}:{state}" for name, state in tree.unreachable],
 		"unused_events": tree.unused_events,
 		"broken": tree.broken,

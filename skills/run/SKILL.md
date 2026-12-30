@@ -8,7 +8,8 @@ description: Generate and run random real-world journeys against the system with
 1. `journey-explorer generate world.yaml --mode guard` writes a standalone Hypothesis test to `run.test_path`. It needs only `hypothesis` in the target project.
 2. `journey-explorer run world.yaml` runs it with a journey log (`journeys.jsonl`). Use the project's own runner through `run.command` when tests need its database or fixtures.
 3. A failure prints the rule or drift and the shortest story, for example `story: win -> pay{"amount": "full"} -> cancel`.
-4. `journey-explorer coverage world.yaml` shows branches reached, refused, drift, and `sometimes` never met.
+4. The findings also go to the journey log, so `journey-explorer next world.yaml` lists them first.
+5. `journey-explorer coverage world.yaml` shows branches reached, refused, drift, and `sometimes` never met.
 
 Modes: `guard` stops at the first finding (for CI). `explore` keeps going, then fails once with every distinct finding under `==== FINDINGS` (for a first look at a new system).
 
@@ -17,7 +18,7 @@ Each finding is one of:
 | Finding | Means |
 |---|---|
 | `rule X broken` | The system broke an owner rule. Fix the system. |
-| `drift` | The system landed in a different state than the model says. Fix the system or ask the owner if the model is wrong. |
+| `drift` | The system landed in a different state than the model says. Fix the system or ask the owner if the model is wrong. `drift after refused` means the system said no but changed something anyway. |
 | `stuck after every actor worked their queue` | Work nobody can clear. |
 
 Half the steps pick only among events named in `chains`, so stories reach deep states instead of ending early. A step the system refuses is not tried again in the same state within one story, so refusals do not use up the story.

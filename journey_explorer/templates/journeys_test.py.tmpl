@@ -10,7 +10,7 @@ import os
 
 from hypothesis import HealthCheck, event, settings, target
 from hypothesis import strategies as st
-from hypothesis.stateful import RuleBasedStateMachine, rule, run_state_machine_as_test
+from hypothesis.stateful import RuleBasedStateMachine, initialize, rule, run_state_machine_as_test
 
 MODEL = __MODEL__
 ADAPTER = __ADAPTER__
@@ -85,6 +85,13 @@ def _log(line):
             handle.write(json.dumps(line) + "\n")
 
 
+def _act(adapter, name, actor, params, pick):
+    outcome = adapter.act(name, actor, params, pick)
+    if outcome not in ("done", "refused"):
+        raise ValueError(f'adapter.act("{name}") returned {outcome!r}; it must return "done" or "refused"')
+    return outcome
+
+
 class Journeys(RuleBasedStateMachine):
     count = 0
 
@@ -98,10 +105,22 @@ class Journeys(RuleBasedStateMachine):
         self.state = _start()
 
     def finding(self, text):
-        message = f"{text}\nstory: " + " -> ".join(self.trail)
+        message = f"{text}\nstory: " + (" -> ".join(self.trail) or "(start)")
         if MODE == "guard":
             raise AssertionError(message)
         FINDINGS.append(message)
+
+    def check_rules(self, state):
+        for rule_id in _violations(state):
+            self.finding(f"rule {rule_id} broken")
+        for rule_id in MODEL["rules"]:
+            rows = self.adapter.check(rule_id)
+            if rows:
+                self.finding(f"rule {rule_id} broken: {rows}")
+
+    @initialize()
+    def starting_state(self):
+        self.check_rules(self.adapter.observe())
 
     @rule(data=st.data())
     def step(self, data):
@@ -120,7 +139,7 @@ class Journeys(RuleBasedStateMachine):
         spec = MODEL["events"][name]
         edge = _edge(spec["entity"], self.state[spec["entity"]], name, choice)
         before = self.adapter.observe()
-        outcome = self.adapter.act(name, spec["actor"], dict(choice), pick)
+        outcome = _act(self.adapter, name, spec["actor"], dict(choice), pick)
         after = self.adapter.observe()
         predicted = _apply(self.state, name, choice) if outcome == "done" else dict(self.state)
         self.trail.append(name + (json.dumps(choice) if choice else "") + ("" if outcome == "done" else " (refused)"))
@@ -129,21 +148,17 @@ class Journeys(RuleBasedStateMachine):
         self.step_no += 1
         if outcome != "done":
             self.refused.add((here, name, json.dumps(choice, sort_keys=True)))
-            event("refused:" + edge)
-            return
         drift = {key: [want, after.get(key)] for key, want in predicted.items() if after.get(key) != want}
         self.state = {key: after.get(key) for key in predicted}
         if drift:
-            self.finding(f"drift after {edge}: model expected vs real {drift}")
+            refused = "" if outcome == "done" else "refused "
+            self.finding(f"drift after {refused}{edge}: model expected vs real {drift}")
+        elif outcome != "done":
+            event("refused:" + edge)
         else:
             event(edge)
             self.edges.add(edge)
-        for rule_id in _violations(after):
-            self.finding(f"rule {rule_id} broken")
-        for rule_id in MODEL["rules"]:
-            rows = self.adapter.check(rule_id)
-            if rows:
-                self.finding(f"rule {rule_id} broken: {rows}")
+        self.check_rules(after)
 
     def teardown(self):
         target(float(len(self.edges)), label="branches in one story")
@@ -159,9 +174,16 @@ class Journeys(RuleBasedStateMachine):
 class TestJourneys(_load(__BASE__)):
     def test_journeys(self):
         FINDINGS.clear()
-        run_state_machine_as_test(Journeys, settings=SETTINGS)
+        try:
+            run_state_machine_as_test(Journeys, settings=SETTINGS)
+        except Exception as error:  # Hypothesis has shrunk it by now; several distinct failures come as a group
+            for each in getattr(error, "exceptions", [error]):
+                _log({"finding": str(each) if isinstance(each, AssertionError) else f"{type(each).__name__}: {each}"})
+            raise
         if FINDINGS:
             found = list(dict.fromkeys(FINDINGS))
+            for text in found:
+                _log({"finding": text})
             raise AssertionError(f"==== FINDINGS ({len(found)})\n\n" + "\n\n".join(found))
 
     def test_replay(self):
@@ -176,7 +198,7 @@ class TestJourneys(_load(__BASE__)):
             with open(path, encoding="utf-8") as handle:
                 for line in handle:
                     item = json.loads(line)
-                    adapter.act(item["event"], item["actor"], item["params"], item["pick"])
+                    _act(adapter, item["event"], item["actor"], item["params"], item["pick"])
                     trajectory.append(adapter.observe())
             with open(os.environ["JOURNEY_OUT"], "w", encoding="utf-8") as handle:
                 json.dump(trajectory, handle)

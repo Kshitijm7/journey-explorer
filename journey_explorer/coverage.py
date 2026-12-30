@@ -45,6 +45,8 @@ def read_log(path, world: World | None = None) -> tuple[list[Step], list[str]]:
 			continue
 		try:
 			item = json.loads(line)
+			if "finding" in item or "butterfly" in item:
+				continue
 			steps.append(Step(**{key: item[key] for key in KEYS}))
 		except (json.JSONDecodeError, KeyError, TypeError):
 			warnings.append(f"line {number} skipped: not a complete journey step")
@@ -54,6 +56,41 @@ def read_log(path, world: World | None = None) -> tuple[list[Step], list[str]]:
 			steps = [step for step in steps if step.event in world.events]
 			warnings.append(f"{len(foreign)} steps skipped, their events are not in this world: {', '.join(sorted(set(foreign)))}")
 	return steps, warnings
+
+
+def _records(path, key: str) -> list[dict]:
+	"""Lines of the log that hold this key instead of a journey step."""
+	found = []
+	for line in Path(path).read_text(encoding="utf-8").splitlines():
+		try:
+			item = json.loads(line)
+		except json.JSONDecodeError:
+			continue
+		if isinstance(item, dict) and key in item:
+			found.append(item)
+	return found
+
+
+def read_findings(path, world: World) -> list[str]:
+	"""What the last run found, one per distinct problem, each with its shortest story."""
+	shortest = {}
+	for item in _records(path, "finding"):
+		text = item["finding"]
+		problem = text.split("\n", 1)[0]
+		if problem not in shortest or text.count(" -> ") < shortest[problem].count(" -> "):
+			shortest[problem] = text
+	return list(shortest.values())
+
+
+def log_mismatches(path, world: World, story: int, found: list[str]) -> None:
+	"""Keep the result of a butterfly check; it replaces an earlier one of the same story."""
+	with open(path, "a", encoding="utf-8") as handle:
+		handle.write("\n" + json.dumps({"butterfly": found, "story": story}) + "\n")
+
+
+def read_mismatches(path, world: World) -> list[str]:
+	latest = {item["story"]: item["butterfly"] for item in _records(path, "butterfly")}
+	return [f"story {story}, {text}" for story, found in latest.items() for text in found]
 
 
 def edge_of(world: World, step: Step) -> str:

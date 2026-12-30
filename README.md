@@ -173,7 +173,7 @@ class Adapter:
     def initial(self): ...               # fresh system state
     def enabled(self, event): ...        # False to switch an event off
     def act(self, event, actor, params, pick):
-        ...                              # return "done" or "refused"
+        ...                              # return "done" or "refused"; anything else fails the run
     def observe(self): ...               # {"Order": "paid", ...}
     def check(self, rule_id): ...        # rows that break the rule, [] if none
     def drain(self): ...                 # let every actor clear their queue

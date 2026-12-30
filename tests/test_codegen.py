@@ -2,7 +2,7 @@ import importlib.util
 import random
 
 from journey_explorer import codegen
-from journey_explorer.coverage import KEYS, read_log
+from journey_explorer.coverage import KEYS, read_findings, read_log
 from journey_explorer.model import apply, enabled, start
 
 
@@ -51,3 +51,30 @@ def test_log_has_every_key(run_shop):
 	steps, warnings = read_log(log)
 	assert steps and not warnings
 	assert all(hasattr(steps[0], key) for key in KEYS)
+
+
+def test_adapter_that_forgets_to_return_an_outcome_fails(run_shop):
+	code, out, _ = run_shop(adapter="tests.adapters:NoReturn")
+	assert code == 1 and "returned None" in out and '"done" or "refused"' in out
+
+
+def test_refused_step_that_changed_the_system_is_drift(run_shop):
+	code, out, _ = run_shop(adapter="tests.adapters:ChangesThenRefuses")
+	assert code == 1 and "drift after refused Order:placed-cancel" in out
+
+
+def test_rule_broken_before_the_first_step_is_found(run_shop):
+	code, out, _ = run_shop(adapter="tests.adapters:BrokenAtTheStart")
+	assert code == 1 and "rule R2 broken: ['left over from yesterday']\nstory: (start)" in out.replace("E   ", "").replace("  ", "")
+
+
+def test_failure_is_written_to_the_log(run_shop, world):
+	_, _, log = run_shop("refund")
+	found = read_findings(log, world)
+	assert found == ["rule R2 broken: ['cancelled order still holds 100']\nstory: win -> pay{\"amount\": \"full\"} -> cancel"]
+	assert read_log(log, world)[1] == []
+
+
+def test_explore_findings_are_written_to_the_log(run_shop, world):
+	_, _, log = run_shop("refund", mode="explore")
+	assert [text.splitlines()[0] for text in read_findings(log, world)] == ["rule R2 broken: ['cancelled order still holds 100']"]

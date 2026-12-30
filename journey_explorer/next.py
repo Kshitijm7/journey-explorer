@@ -23,8 +23,8 @@ def rank(
 	failures: list[str] | None = None,
 	mismatches: list[str] | None = None,
 ) -> list[Item]:
-	items = [Item(1, "fix", text) for text in failures or []]
-	items += [Item(1, "model", f"model breaks {rule}: {' -> '.join(path)}") for rule, path in tree.broken.items()]
+	items = [Item(1, "fix", text.replace("\n", "; ")) for text in failures or []]
+	items += [Item(1, "model", f"model breaks {rule}: {' -> '.join(path) or '(start)'}") for rule, path in tree.broken.items()]
 	items += [Item(2, "fix", f"butterfly: {text}") for text in mismatches or []]
 	if cov:
 		items += [Item(3, "fix", f"drift: {step.event} in story {step.story}, step {step.i + 1}") for step in cov.drift]
@@ -36,7 +36,7 @@ def rank(
 			items.append(Item(6, "test", f"rule {rule.id} can never be broken by any path: {rule.text}"))
 	items += [Item(7, "ask", f"owner question: {d.get('question', d)}") for d in world.differs]
 	items += [Item(8, "model", f"unreachable state: {name}:{state}") for name, state in tree.unreachable]
-	items += [Item(8, "model", f"dead end: {state}") for state in tree.dead_ends]
+	items += [Item(8, "model", f"dead end: {', '.join(stuck)} in {state}") for state, stuck in zip(tree.dead_ends, tree.stuck)]
 	items += [Item(8, "model", f"event never possible: {name}") for name in tree.unused_events]
 	return sorted(items, key=lambda item: item.priority)
 
