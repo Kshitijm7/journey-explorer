@@ -1,0 +1,11 @@
+{
+  "headline": [
+    {"text": "Toys for every child", "probability": 0.32},
+    {"text": "Play starts here", "probability": 0.27},
+    {"text": "The box is also a toy", "probability": 0.08},
+    {"text": "Batteries not included. Imagination is.", "probability": 0.06},
+    {"text": "Made to be dropped", "probability": 0.04},
+    {"text": "Your floor misses the bricks", "probability": 0.03},
+    {"text": "Grown-ups may watch", "probability": 0.02}
+  ]
+}

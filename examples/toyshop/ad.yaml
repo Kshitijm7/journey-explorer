@@ -1,0 +1,27 @@
+# Every version of a short ad for the toy shop. The ad is drawn by code: see ad.py.
+options:
+  format: [tall, square, wide]
+  length: [6, 15, 30]            # seconds
+  theme: [sunny, night, mint]
+  ink: [black, white]            # colour of the text
+
+orders:
+  scenes: [hook, product, offer]
+
+subsets:
+  badges: {of: [Free delivery, New], size: [0, 1, 2]}
+
+ideas:
+  headline:
+    ask: "The first line of a short ad for a toy shop, at most 8 words, no emoji"
+    keep: 3
+    max_probability: 0.1
+
+never:
+  - scenes: {before: [offer, product]}   # no price before people know what it is
+
+target: {format: tall, length: 15, theme: mint, ink: black, scenes: [hook, product, offer], badges: [Free delivery]}
+weights: {format: 3, length: 2}
+
+run:
+  check: examples.toyshop.ad:check

@@ -5,6 +5,7 @@ __pycache__/
 journeys.jsonl
 examples/toyshop/test_journeys.py
 examples/toyshop/test_gen_*.py
+variations.jsonl
 examples/toyshop/test_bf_*.py
 build/
 dist/
