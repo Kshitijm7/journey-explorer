@@ -34,11 +34,15 @@ def flipped(story: list[Step], k: int | None, choice: dict | None) -> list[Step]
 
 
 def predict(world: World, story: list[Step], k: int | None = None, choice: dict | None = None) -> list[dict]:
-	"""State after each step as the model expects; a step the model would not allow leaves the state, as a refusal would."""
-	state, path = start(world), []
-	for step in flipped(story, k, choice):
-		if (step.event, step.params) in enabled(world, state):
+	"""State after each step as the model expects; a step the model would not allow leaves the state, as a refusal would.
+	A step the system refused when recorded is expected to be refused again, as long as the model state is the same."""
+	state, recorded, path = start(world), start(world), []
+	for n, (was, step) in enumerate(zip(story, flipped(story, k, choice))):
+		refused = was.outcome != "done"
+		if (step.event, step.params) in enabled(world, state) and not (refused and n != k and state == recorded):
 			state = apply(world, state, step.event, step.params)
+		if (was.event, was.params) in enabled(world, recorded) and not refused:
+			recorded = apply(world, recorded, was.event, was.params)
 		path.append(state)
 	return path
 

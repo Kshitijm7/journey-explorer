@@ -13,6 +13,7 @@ from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, rule, run_state_machine_as_test
 
 MODEL = __MODEL__
+WORLD = __WORLD__
 ADAPTER = __ADAPTER__
 MODE = __MODE__
 SETTINGS = settings(
@@ -82,7 +83,7 @@ def _log(line):
     path = os.environ.get("JOURNEY_LOG")
     if path:
         with open(path, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(line) + "\n")
+            handle.write(json.dumps({**line, "world": WORLD}) + "\n")
 
 
 def _act(adapter, name, actor, params, pick):

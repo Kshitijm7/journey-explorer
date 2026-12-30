@@ -57,6 +57,7 @@ def generate(
 	text = TEMPLATE.read_text(encoding="utf-8")
 	for token, value in (
 		("__MODEL__", pprint.pformat(model_dict(world), indent=4, width=110, sort_dicts=True)),
+		("__WORLD__", repr(world.run.get("adapter"))),
 		("__ADAPTER__", repr(adapter)),
 		("__MODE__", repr(mode)),
 		("__MAX_EXAMPLES__", str(int(max_examples))),

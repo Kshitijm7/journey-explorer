@@ -43,3 +43,21 @@ def test_part_pay_bug_caught_by_the_flip(world, command, monkeypatch):
 	monkeypatch.setenv("SHOP_BUGS", "part_pay")
 	found = butterfly.check(world, story(), command, cwd=ROOT)
 	assert len(found) == 1 and "flipped to amount=part" in found[0] and "paths split at step 2" in found[0]
+
+
+def story_with_a_refusal():
+	steps = [*story(), Step(1, 3, "cancel", "Salesperson", {}, 0, "done", {}, {}, {})]
+	steps[2].outcome = "refused"
+	return steps
+
+
+def test_recorded_refusal_is_expected_again(world):
+	path = butterfly.predict(world, story_with_a_refusal())
+	assert [state["Order"] for state in path] == ["placed", "paid", "paid", "cancelled"]
+
+
+def test_recorded_refusal_does_not_carry_over_to_another_state(world):
+	steps = story_with_a_refusal()
+	steps[1].params = {"amount": "part"}
+	path = butterfly.predict(world, steps, 1, {"amount": "full"})
+	assert path[2]["Order"] == "shipped"

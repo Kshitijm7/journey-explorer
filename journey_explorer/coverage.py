@@ -39,7 +39,7 @@ class Coverage:
 
 def read_log(path, world: World | None = None) -> tuple[list[Step], list[str]]:
 	"""Steps of the log; with a world, steps of other worlds sharing the log are left out."""
-	steps, warnings = [], []
+	steps, warnings, others = [], [], []
 	for number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), start=1):
 		if not line.strip():
 			continue
@@ -47,9 +47,14 @@ def read_log(path, world: World | None = None) -> tuple[list[Step], list[str]]:
 			item = json.loads(line)
 			if "finding" in item or "butterfly" in item:
 				continue
+			if world and not _mine(item, world):
+				others.append(str(item["world"]))
+				continue
 			steps.append(Step(**{key: item[key] for key in KEYS}))
 		except (json.JSONDecodeError, KeyError, TypeError):
 			warnings.append(f"line {number} skipped: not a complete journey step")
+	if others:
+		warnings.append(f"{len(others)} steps skipped, they belong to another world: {', '.join(sorted(set(others)))}")
 	if world:
 		foreign = [step.event for step in steps if step.event not in world.events]
 		if foreign:
@@ -58,15 +63,20 @@ def read_log(path, world: World | None = None) -> tuple[list[Step], list[str]]:
 	return steps, warnings
 
 
-def _records(path, key: str) -> list[dict]:
-	"""Lines of the log that hold this key instead of a journey step."""
+def _mine(item: dict, world: World) -> bool:
+	"""A world is known by its adapter; a line that names none is taken as ours."""
+	return item.get("world") is None or item["world"] == world.run.get("adapter")
+
+
+def _records(path, key: str, world: World) -> list[dict]:
+	"""Lines of this world's log that hold this key instead of a journey step."""
 	found = []
 	for line in Path(path).read_text(encoding="utf-8").splitlines():
 		try:
 			item = json.loads(line)
 		except json.JSONDecodeError:
 			continue
-		if isinstance(item, dict) and key in item:
+		if isinstance(item, dict) and key in item and _mine(item, world):
 			found.append(item)
 	return found
 
@@ -74,7 +84,7 @@ def _records(path, key: str) -> list[dict]:
 def read_findings(path, world: World) -> list[str]:
 	"""What the last run found, one per distinct problem, each with its shortest story."""
 	shortest = {}
-	for item in _records(path, "finding"):
+	for item in _records(path, "finding", world):
 		text = item["finding"]
 		problem = text.split("\n", 1)[0]
 		if problem not in shortest or text.count(" -> ") < shortest[problem].count(" -> "):
@@ -85,11 +95,11 @@ def read_findings(path, world: World) -> list[str]:
 def log_mismatches(path, world: World, story: int, found: list[str]) -> None:
 	"""Keep the result of a butterfly check; it replaces an earlier one of the same story."""
 	with open(path, "a", encoding="utf-8") as handle:
-		handle.write("\n" + json.dumps({"butterfly": found, "story": story}) + "\n")
+		handle.write("\n" + json.dumps({"butterfly": found, "story": story, "world": world.run.get("adapter")}) + "\n")
 
 
 def read_mismatches(path, world: World) -> list[str]:
-	latest = {item["story"]: item["butterfly"] for item in _records(path, "butterfly")}
+	latest = {item["story"]: item["butterfly"] for item in _records(path, "butterfly", world)}
 	return [f"story {story}, {text}" for story, found in latest.items() for text in found]
 
 
@@ -105,10 +115,10 @@ def report(world: World, steps: list[Step], tree: Tree) -> Coverage:
 		edge = edge_of(world, step)
 		if step.outcome != "done":
 			refused[edge] += 1
-		elif all(step.after.get(key) == value for key, value in step.predicted.items()):
-			cov.reached.add(edge)
-		else:
+		if any(step.after.get(key) != value for key, value in step.predicted.items()):
 			cov.drift.append(step)
+		elif step.outcome == "done":
+			cov.reached.add(edge)
 	cov.refused = dict(refused)
 	cov.unreached = set(tree.edges) - cov.reached
 	cov.sometimes_unmet = [
@@ -119,11 +129,14 @@ def report(world: World, steps: list[Step], tree: Tree) -> Coverage:
 
 def to_markdown(world: World, cov: Coverage, tree: Tree) -> str:
 	total = len(tree.edges) or 1
+	reached, outside = cov.reached & tree.edges, cov.reached - tree.edges
 	lines = [
-		f"Stories: {cov.stories}. Branches reached: {len(cov.reached)} of {len(tree.edges)} "
-		f"({100 * len(cov.reached) // total}%).",
+		f"Stories: {cov.stories}. Branches reached: {len(reached)} of {len(tree.edges)} "
+		f"({100 * len(reached) // total}%).",
 		"",
 	]
+	if outside:
+		lines.append("Reached outside the tree (raise --depth to count them): " + ", ".join(sorted(outside)))
 	if cov.sometimes_unmet:
 		lines.append("Must happen but never did: " + ", ".join(cov.sometimes_unmet))
 	if cov.drift:
