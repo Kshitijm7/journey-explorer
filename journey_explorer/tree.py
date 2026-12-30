@@ -13,6 +13,7 @@ class Tree:
 	depth: int
 	paths: int
 	edges: set[str] = field(default_factory=set)
+	moves: dict[str, tuple[str, str, str, str]] = field(default_factory=dict)  # edge: entity, from, label, to
 	states: set[tuple[str, str]] = field(default_factory=set)
 	dead_ends: list[dict] = field(default_factory=list)
 	unreachable: list[tuple[str, str]] = field(default_factory=list)
@@ -33,7 +34,7 @@ def walk(world: World, depth: int = 8, start_state: dict | None = None) -> Tree:
 	broken = {rule: [] for rule in violations(world, first)}
 	parent, after = {_key(first): None}, {}
 	frontier = [first]
-	edges, used = set(), set()
+	edges, moved, used = set(), {}, set()
 	for _level in range(depth):
 		nxt = []
 		for state in frontier:
@@ -41,9 +42,11 @@ def walk(world: World, depth: int = 8, start_state: dict | None = None) -> Tree:
 			after[_key(state)] = set()
 			for event, choice in moves:
 				entity = world.events[event].entity
-				edges.add(edge_id(entity, state[entity], event, choice))
+				edge = edge_id(entity, state[entity], event, choice)
+				edges.add(edge)
 				used.add(event)
 				new = apply(world, state, event, choice)
+				moved[edge] = (entity, state[entity], _step(event, choice), target(world.events[event], choice))
 				after[_key(state)].add(_key(new))
 				if _key(new) not in seen:
 					parent[_key(new)] = _key(state)
@@ -78,6 +81,7 @@ def walk(world: World, depth: int = 8, start_state: dict | None = None) -> Tree:
 		depth=depth,
 		paths=count(_key(first), depth),
 		edges=edges,
+		moves=moved,
 		states=states,
 		dead_ends=[seen[key] for key, _ in dead],
 		unreachable=unreachable,
@@ -143,18 +147,6 @@ def to_mermaid(world: World, tree: Tree) -> str:
 			else:
 				lines.append(f"    {node}([{state}])" if state in entity.final else f"    {node}[{state}]")
 		lines.append("  end")
-	for edge in sorted(tree.edges):
-		entity, rest = edge.split(":", 1)
-		from_state, label = rest.split("-", 1)
-		event_name = label.split("[", 1)[0]
-		event = world.events[event_name]
-		choice = _parse_choice(label)
-		lines.append(f"  {entity}_{from_state} -->|{label}| {entity}_{target(event, choice)}")
+	for _edge, (entity, from_state, label, to) in sorted(tree.moves.items()):
+		lines.append(f"  {entity}_{from_state} -->|{label}| {entity}_{to}")
 	return "\n".join(lines)
-
-
-def _parse_choice(label: str) -> dict:
-	if "[" not in label:
-		return {}
-	inner = label.split("[", 1)[1].rstrip("]")
-	return dict(part.split("=", 1) for part in inner.split(","))

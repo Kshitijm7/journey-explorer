@@ -69,3 +69,10 @@ def test_simulate_passes_on_examples(monkeypatch):
 	main(["simulate", str(WORLD), "--examples", "7"])
 	main(["simulate", str(WORLD)])
 	assert [kwargs["max_examples"] for kwargs in seen] == [7, 200]
+
+
+def test_check_explains_a_model_too_broken_to_walk(tmp_path, capsys):
+	path = tmp_path / "world.yaml"
+	path.write_text(WORLD.read_text(encoding="utf-8").replace("creates: Order", "creates: Ordr"), encoding="utf-8")
+	assert main(["check", str(path)]) == 1
+	assert "event win: creates unknown entity Ordr" in capsys.readouterr().out

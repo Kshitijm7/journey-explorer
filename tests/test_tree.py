@@ -87,3 +87,13 @@ def test_record_that_can_move_later_is_not_a_dead_end():
 
 def test_record_is_not_called_stuck_when_the_depth_ran_out():
 	assert tree.walk(two_records({"also": {"Y": "q"}}), depth=0).dead_ends == []
+
+
+def test_mermaid_handles_hyphens_and_values_that_are_not_text():
+	world = from_dict({
+		"actors": ["A"],
+		"entities": {"X": {"states": ["a-1", "b"], "initial": "a-1", "final": ["b"]}},
+		"events": {"go": {"actor": "A", "entity": "X", "from": "a-1", "params": {"n": [1, "x,y"]}, "to_by": {"n": {1: "b", "x,y": "a-1"}}}},
+	})
+	text = tree.to_mermaid(world, tree.walk(world))
+	assert "X_a-1 -->|go[n=1]| X_b" in text and "X_a-1 -->|go[n=x,y]| X_a-1" in text

@@ -10,7 +10,7 @@ import os
 
 from hypothesis import HealthCheck, event, settings, target
 from hypothesis import strategies as st
-from hypothesis.stateful import RuleBasedStateMachine, initialize, rule, run_state_machine_as_test
+from hypothesis.stateful import RuleBasedStateMachine, rule, run_state_machine_as_test
 
 MODEL = __MODEL__
 WORLD = __WORLD__
@@ -119,12 +119,10 @@ class Journeys(RuleBasedStateMachine):
             if rows:
                 self.finding(f"rule {rule_id} broken: {rows}")
 
-    @initialize()
-    def starting_state(self):
-        self.check_rules(self.adapter.observe())
-
     @rule(data=st.data())
     def step(self, data):
+        if not self.step_no:  # not a Hypothesis step of its own, which would make every story one step shorter
+            self.check_rules(self.adapter.observe())
         here = json.dumps(self.state, sort_keys=True)
         moves = [
             move for move in _enabled(self.state)

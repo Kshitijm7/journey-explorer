@@ -1,3 +1,5 @@
+import datetime
+
 from journey_explorer.model import apply, edge_id, enabled, from_dict, problems, start
 
 
@@ -72,3 +74,62 @@ def test_requires_null_means_not_created_yet(world):
 	world.events["lose"].requires = {"Order": [None]}
 	assert problems(world) == ["rule R2 has no decision ref"]
 	assert ("lose", {}) in enabled(world, start(world))
+
+
+def small(event=None, **extra):
+	return from_dict({
+		"actors": ["A"],
+		"entities": {
+			"X": {"states": ["a", "b"], "initial": "a", "final": ["b"]},
+			"Y": {"states": ["p"], "initial": "p", "final": ["p"]},
+		},
+		"events": {"go": {"actor": "A", "entity": "X", "from": "a", **(event or {"to": "b"})}},
+		**extra,
+	})
+
+
+def test_choice_without_a_target_is_a_problem():
+	assert problems(small({"params": {"n": [1, 2]}, "to_by": {"n": {1: "b"}}})) == ["event go: to_by has no target for n=2"]
+
+
+def test_to_by_on_an_unknown_param_is_a_problem():
+	assert problems(small({"params": {"amount": ["p"]}, "to_by": {"amt": {"p": "b"}}})) == ["event go: to_by names unknown param amt"]
+
+
+def test_two_deciding_params_are_a_problem():
+	event = {"params": {"n": ["s"], "m": ["u"]}, "to_by": {"n": {"s": "a"}, "m": {"u": "b"}}}
+	assert problems(small(event)) == ["event go: to_by has several params (n, m), but only one can decide the target"]
+
+
+def test_plain_null_in_requires_means_not_created_yet():
+	world = small({"to": "b", "requires": {"Y": None}})
+	assert problems(world) == [] and enabled(world, {"X": "a", "Y": None}) == [("go", {})]
+	assert enabled(world, {"X": "a", "Y": "p"}) == []
+
+
+def test_single_values_need_no_brackets():
+	world = from_dict({
+		"actors": "Ann",
+		"entities": {"X": {"states": "open", "initial": "open", "final": "open"}},
+		"events": {"go": {"actor": "Ann", "entity": "X", "from": "open", "to": "open", "params": {"n": "full"}}},
+		"chains": {"main": "go"},
+		"sometimes": "X:open-go",
+	})
+	assert problems(world) == []
+	assert enabled(world, start(world)) == [("go", {"n": "full"})]
+
+
+def test_unknown_event_in_a_chain_is_a_problem():
+	assert problems(small(chains={"main": ["go", "goo"]})) == ["chain main: unknown event goo"]
+
+
+def test_impossible_sometimes_branch_is_a_problem():
+	world = small({"params": {"n": [1]}, "to": "b"}, sometimes=["X:a-go", "X:a-go[n=1]", "X:a-goo", "X:b-go"])
+	assert problems(world) == ["sometimes: no such branch X:a-goo", "sometimes: no such branch X:b-go"]
+
+
+def test_dates_become_text():
+	due = datetime.date(2024, 1, 2)
+	world = small({"params": {"due": [due]}, "to_by": {"due": {due: "b"}}})
+	assert enabled(world, start(world)) == [("go", {"due": "2024-01-02"})]
+	assert apply(world, start(world), "go", {"due": "2024-01-02"})["X"] == "b"

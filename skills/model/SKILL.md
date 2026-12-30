@@ -11,12 +11,14 @@ description: Write or update the world.yaml for journey-explorer. Use when start
 |---|---|
 | `actors` | Who acts: roles, not people |
 | `entities` | Each record that moves: `states`, `initial`, `final` |
-| `events` | `actor`, `entity`, `from`, `to` (or `params` plus `to_by` when a choice decides the target), `creates` when the event makes a new record, `also` for other records the same event moves (`also: {Order: done}`), `requires` for states other records must be in (`requires: {Order: [open]}`; `null` means the record does not exist yet) |
+| `events` | `actor`, `entity`, `from`, `to` (or `params` plus `to_by` when a choice decides the target; one param decides, and every value of it needs a target), `creates` when the event makes a new record, `also` for other records the same event moves (`also: {Order: done}`), `requires` for states other records must be in (`requires: {Order: [open]}`; `null` means the record does not exist yet) |
 | `rules` | `id`, `text`, `ref` (where the owner decided it); optional `when` plus `forbid` for a rule the model can check by itself |
 | `sometimes` | Branches a run must reach at least once, as `Entity:from-event` |
 | `chains` | The usual paths, as lists of event names; random stories follow them half the time |
 | `differs` | Open questions where the owner's words and the code disagree |
 | `run` | `adapter` (`module:Class`), `test_path`, optional `command` and `base_class` |
+
+A single value needs no brackets (`from: new`). An unquoted date such as `2024-01-31` reaches the adapter as text.
 
 ## How
 

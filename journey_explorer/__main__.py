@@ -29,7 +29,6 @@ def main(argv: list[str] | None = None) -> int:
 	args = parser.parse_args(argv)
 
 	world = load(args.world)
-	walked = tree.walk(world, args.depth)
 	test_path = args.out or world.run.get("test_path") or "test_journeys.py"
 	command = shlex.split(world.run["command"]) if world.run.get("command") else [sys.executable, "-m", "pytest", "-q", test_path]
 
@@ -39,6 +38,7 @@ def main(argv: list[str] | None = None) -> int:
 		return 1 if found else 0
 
 	if args.command == "tree":
+		walked = tree.walk(world, args.depth)
 		if args.out and args.out.endswith(".json"):
 			Path(args.out).write_text(json.dumps(tree.to_json(walked), indent=2), encoding="utf-8")
 		elif args.out:
@@ -78,12 +78,6 @@ def main(argv: list[str] | None = None) -> int:
 	steps, warnings = coverage.read_log(args.log, world) if Path(args.log).exists() else ([], [f"no log at {args.log}"])
 	for warning in warnings:
 		print(f"warning: {warning}")
-	cov = coverage.report(world, steps, walked)
-
-	if args.command == "coverage":
-		print(coverage.to_markdown(world, cov, walked))
-		return 0
-
 	if args.command == "butterfly":
 		if not steps:
 			print("no stories in the log; run first")
@@ -108,6 +102,12 @@ def main(argv: list[str] | None = None) -> int:
 		if skipped:
 			print(f"{skipped} of {total} flips not checked; use --limit {total} to replay them all")
 		return 1 if found else 0
+
+	walked = tree.walk(world, args.depth)
+	cov = coverage.report(world, steps, walked)
+	if args.command == "coverage":
+		print(coverage.to_markdown(world, cov, walked))
+		return 0
 
 	failures, mismatches = [], []
 	if Path(args.log).exists():

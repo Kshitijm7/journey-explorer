@@ -5,7 +5,7 @@ from __future__ import annotations
 import pprint
 from pathlib import Path
 
-from .model import World, choices
+from .model import World, as_list, choices
 
 TEMPLATE = Path(__file__).parent / "templates" / "journeys_test.py.tmpl"
 
@@ -25,7 +25,7 @@ def model_dict(world: World) -> dict:
 				"to_by": e.to_by,
 				"creates": e.creates,
 				"also": e.also,
-				"requires": {k: [v] if isinstance(v, str) else v for k, v in e.requires.items()},
+				"requires": {k: as_list(v) for k, v in e.requires.items()},
 				"choices": choices(e),
 			}
 			for name, e in world.events.items()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import itertools
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -57,31 +58,45 @@ def load(path) -> World:
 	return from_dict(yaml.safe_load(Path(path).read_text(encoding="utf-8")))
 
 
+def as_list(value) -> list:
+	"""A single value may be written without brackets."""
+	return list(value) if isinstance(value, (list, tuple, set, dict)) else [value]
+
+
+def _plain(value):
+	"""YAML reads an unquoted 2024-01-31 as a date; the log and the generated test need text."""
+	if isinstance(value, dict):
+		return {_plain(key): _plain(item) for key, item in value.items()}
+	if isinstance(value, list):
+		return [_plain(item) for item in value]
+	return value.isoformat() if isinstance(value, (datetime.date, datetime.time)) else value
+
+
 def from_dict(d: dict) -> World:
+	d = _plain(d)
 	created = {spec["creates"]: name for name, spec in (d.get("events") or {}).items() if spec.get("creates")}
 	entities = {}
 	for name, spec in (d.get("entities") or {}).items():
 		entities[name] = Entity(
 			name=name,
-			states=list(spec["states"]),
+			states=as_list(spec["states"]),
 			initial=spec["initial"],
-			final=list(spec.get("final") or []),
+			final=as_list(spec.get("final") or []),
 			created_by=created.get(name),
 		)
 	events = {}
 	for name, spec in (d.get("events") or {}).items():
-		from_states = spec.get("from") or []
 		events[name] = Event(
 			name=name,
 			actor=spec["actor"],
 			entity=spec["entity"],
-			from_states=[from_states] if isinstance(from_states, str) else list(from_states),
+			from_states=as_list(spec.get("from") or []),
 			to=spec.get("to"),
 			to_by=spec.get("to_by"),
-			params={key: list(values) for key, values in (spec.get("params") or {}).items()},
+			params={key: as_list(values) for key, values in (spec.get("params") or {}).items()},
 			creates=spec.get("creates"),
 			also=dict(spec.get("also") or {}),
-			requires=dict(spec.get("requires") or {}),
+			requires={key: as_list(states) for key, states in (spec.get("requires") or {}).items()},
 		)
 	rules = [
 		Rule(
@@ -94,12 +109,12 @@ def from_dict(d: dict) -> World:
 		for spec in d.get("rules") or []
 	]
 	return World(
-		actors=list(d.get("actors") or []),
+		actors=as_list(d.get("actors") or []),
 		entities=entities,
 		events=events,
 		rules=rules,
-		sometimes=list(d.get("sometimes") or []),
-		chains=dict(d.get("chains") or {}),
+		sometimes=as_list(d.get("sometimes") or []),
+		chains={name: as_list(chain or []) for name, chain in (d.get("chains") or {}).items()},
 		differs=list(d.get("differs") or []),
 		run=dict(d.get("run") or {}),
 	)
@@ -121,8 +136,9 @@ def problems(world: World) -> list[str]:
 		for state in [*event.from_states, *targets]:
 			if state not in entity.states:
 				found.append(f"event {event.name}: unknown state {state} of {entity.name}")
+		found += _choice_problems(event)
 		for name, wanted in event.requires.items():
-			for state in [wanted] if isinstance(wanted, str) else wanted:
+			for state in as_list(wanted):
 				if name not in world.entities or (state is not None and state not in world.entities[name].states):
 					found.append(f"event {event.name}: requires unknown {name}: {state}")
 		for name, state in event.also.items():
@@ -143,6 +159,29 @@ def problems(world: World) -> list[str]:
 			for name, state in part.items():
 				if name not in world.entities or state not in world.entities[name].states:
 					found.append(f"rule {rule.id}: unknown {name}: {state}")
+	for chain, names in world.chains.items():
+		found += [f"chain {chain}: unknown event {name}" for name in names if name not in world.events]
+	branches = set()
+	for event in world.events.values():
+		for state in event.from_states:
+			branches.add(edge_id(event.entity, state, event.name, {}))
+			branches.update(edge_id(event.entity, state, event.name, choice) for choice in choices(event))
+	found += [f"sometimes: no such branch {want}" for want in world.sometimes if str(want) not in branches]
+	return found
+
+
+def _choice_problems(event: Event) -> list[str]:
+	"""Choices of an event that lead nowhere, or whose effect would be ignored."""
+	deciding = event.to_by or {}
+	if len(deciding) > 1:
+		return [f"event {event.name}: to_by has several params ({', '.join(map(str, deciding))}), but only one can decide the target"]
+	found = []
+	for key, mapping in deciding.items():
+		if key not in event.params:
+			found.append(f"event {event.name}: to_by names unknown param {key}")
+		for value in event.params.get(key, []):
+			if value not in list(mapping):
+				found.append(f"event {event.name}: to_by has no target for {key}={value}")
 	return found
 
 
@@ -172,7 +211,7 @@ def enabled(world: World, state: dict) -> list[tuple[str, dict]]:
 
 
 def _meets(requires: dict, state: dict) -> bool:
-	return all(state.get(name) in ([want] if isinstance(want, str) else want) for name, want in requires.items())
+	return all(state.get(name) in as_list(want) for name, want in requires.items())
 
 
 def target(event: Event, choice: dict) -> str:
