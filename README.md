@@ -12,6 +12,10 @@ You describe the journeys through your app in one small `world.yaml`: who acts, 
 4. **Runs butterfly checks**: replays a journey with one early choice flipped and compares the real path with the model's, step by step.
 5. **Ranks what to do next**: fixes first, then missing tests, open questions for the product owner, and model problems.
 
+It also **varies anything made from options**: a video drawn by code, a page, a prompt, a set of settings. `vary` tries every combination, or a small set that covers every pair, or the ones nearest to your brief, and says what the failures have in common.
+
+**New here? Read the [complete guide](docs/guide.md).** For videos made by code, read [every version of a video](docs/video-variations.md).
+
 It ships as a Python CLI and a [Claude Code](https://claude.com/claude-code) plugin, so an AI agent can run the whole loop and knows what to focus on.
 
 ## Use cases
@@ -25,6 +29,11 @@ It ships as a Python CLI and a [Claude Code](https://claude.com/claude-code) plu
 | We wrote 40 tests. Which real choices do they never take? | `coverage` |
 | The spec says one thing and the code does another. Who decides? | `differs` in `world.yaml`, then `next` |
 | What should the agent test or fix next? | `next` |
+| Can somebody do what they may not do? | `wrong_actor: true`, then `run` |
+| Does a list break because of an earlier customer? | `views` and `carry`, then `run` |
+| Which of 2,000 versions of my ad break, and why? | `vary --pick pairs`, then `--pick all` |
+| Which versions fit my brief best? | `vary --pick nearest` or `--pick best` |
+| Can I get headlines nobody has thought of, and test them? | `ideas`, then `vary --ideas` |
 
 It fits any system where records move through states because people act on them:
 
@@ -50,11 +59,11 @@ As a Claude Code plugin:
 /plugin install journey-explorer@journey-explorer
 ```
 
-The plugin adds six skills: `journey-explorer` (the loop), `model`, `tree`, `run`, `butterfly` and `next`.
+The plugin adds seven skills: `journey-explorer` (the loop), `model`, `tree`, `run`, `butterfly`, `next` and `vary`.
 
 ## Try it on the toy shop
 
-`examples/toyshop` is a tiny shop: a lead is won or lost, a won lead becomes an order, and the order is paid (in part or in full), shipped and delivered, or cancelled. Two bugs can be switched on with `SHOP_BUGS`.
+`examples/toyshop` is a tiny shop: a lead is won or lost, a won lead becomes an order, and the order is paid (in part or in full), shipped and delivered, or cancelled. Four bugs can be switched on with `SHOP_BUGS`.
 
 ```bash
 git clone https://github.com/Kshitijm7/journey-explorer && cd journey-explorer
@@ -121,6 +130,16 @@ $ journey-explorer next $W
 
 Without `--seed`, every run plays other random stories and prints the seed that repeats them.
 
+The other two bugs need a closer look, which you switch on in `world.yaml`: `SHOP_BUGS=old_orders` with `views` and `carry`, `SHOP_BUGS=roles` with `wrong_actor`.
+
+And vary the shop's ad:
+
+```
+$ journey-explorer vary examples/toyshop/ad.yaml --ideas examples/toyshop/ad_ideas.json --pick all --seed 1
+3,888 combinations exist (1,944 ruled out by never), 1944 tried: 558 passed, 1386 failed, 0 not tried.
+suspect: theme=night, ink=black: in 324 of 1386 failures and in no pass
+```
+
 ## The world model
 
 ```yaml
@@ -160,11 +179,14 @@ run:
 |---|---|
 | `actors` | Roles that act |
 | `entities` | Records that move, with their states. An entity made by an event (`creates:`) does not exist until that event runs |
-| `events` | Who does what, from which states, to which state. `params` and `to_by` model a choice that changes the outcome. `also` moves other records the same event changes, as in `also: {Order: delivered}`. `requires` guards on other records, as in `requires: {Order: [open]}` |
+| `events` | Who does what (one actor or a list), from which states, to which state. `params` and `to_by` model a choice that changes the outcome. `also` moves other records the same event changes, as in `also: {Order: delivered}`. `requires` guards on other records, as in `requires: {Order: [open]}` |
 | `rules` | What must always hold. `ref` points to where the owner decided it. `when` plus `forbid` makes a rule the model can check by itself |
 | `sometimes` | Branches a run must reach at least once, or it fails |
 | `chains` | The usual paths, by event name. Half the random steps follow them, so stories get deep |
 | `differs` | Open questions where the spec and the code disagree |
+| `views` | Lists and screens each actor opens after every step, as in `{Accounts: [open_orders]}`. One that raises is a finding |
+| `carry` | How many journeys a random story plays on the same data. Default 1 |
+| `wrong_actor` | `true`: before each step, somebody who may not do it tries it, and must be refused |
 | `run` | Your adapter, where to write the test, and optionally the command and test base class |
 
 ## The adapter
@@ -181,6 +203,8 @@ class Adapter:
     def observe(self): ...               # {"Order": "paid", ...}
     def check(self, rule_id): ...        # rows that break the rule, [] if none
     def rules(self): ...                 # optional: the rule ids check() knows, so `check` can warn about the rest
+    def look(self, actor, view): ...     # optional: open a view of `views`; raise if it breaks
+    def next_journey(self): ...          # needed for `carry`: observe() moves to new records, the old ones stay
     def drain(self): ...                 # let every actor clear their queue
     def leftovers(self): ...             # work nobody could clear
     def teardown(self): ...              # roll back
@@ -193,6 +217,7 @@ class Adapter:
 - `model.py` reads `world.yaml` and defines one step: which events are possible in a state and where each one leads. The tree, the simulation, the generated test and the butterfly check all use these rules.
 - `codegen.py` writes a self-contained test into your project, with the model inlined. It plays two rounds. The **planned round** is a plain loop: it takes the shortest way to each branch not played yet, longest way first, on fresh data each time. When a step on the way is refused, it tries one other way. The **random round** is a Hypothesis `RuleBasedStateMachine`: each step picks a possible event and choice, runs it through your adapter, compares the real state with the model's, checks every rule, and writes one line to the journey log.
 - `simulate` runs that same test against the model itself, so you see how often each branch is reached before you write an adapter.
+- `variations.py` picks and tries combinations. It shares nothing with the journeys but the command line, so it works on any project.
 - `coverage.py`, `butterfly.py` and `next.py` read that log.
 - `guard` mode fails at the first problem (for CI). `explore` mode keeps going and reports every distinct problem at the end.
 
@@ -201,7 +226,8 @@ class Adapter:
 - It does not play every order of steps. Even a small flow has billions. It reaches every *branch* it can and counts what it did not reach.
 - A branch is one record's state, an event and a choice. The states of the other records at that moment are not part of it, so 100% of branches is not every step in every situation.
 - The model holds **one record of each kind**. A second order replaces the first, so nothing about two orders side by side is tested.
-- Every story starts on fresh data, and each event is only tried by the actor the model names.
+- People act one after another. Two at the same moment are not tested.
+- Unless you switch on `carry` and `wrong_actor`, every story starts on fresh data and each event is tried only by its own actors.
 - A rule is only checked if the model (`when` plus `forbid`) or your adapter checks it.
 
 The ideas come from existing tools: Hypothesis stateful testing, GraphWalker's edge coverage, and Antithesis's "sometimes" assertions. See [docs/prior-art.md](docs/prior-art.md) for what each one does and why this is a separate tool.

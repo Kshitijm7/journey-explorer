@@ -5,7 +5,7 @@
     {
       "name": "journey-explorer",
       "source": "./",
-      "description": "Explore every user journey through your system with a world model, Hypothesis stories, coverage and butterfly checks."
+      "description": "Explore every user journey through your system with a world model, Hypothesis stories, coverage, butterfly checks and variations of anything with options."
     }
   ]
 }

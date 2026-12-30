@@ -122,6 +122,14 @@ def load(path, ideas=None, seed: int = 0) -> Space:
 def from_dict(d: dict, ideas: dict | None = None, seed: int = 0) -> Space:
 	d = _plain(d)
 	found = [f"unknown part: {name}" for name in d if name not in PARTS]
+	found += [f"{part}: must be names with their values" for part in sorted(PARTS - {"never"}) if not isinstance(d.get(part) or {}, dict)]
+	found += [f"ideas: {name} needs `ask`" for name, spec in _items(d, "ideas") if not (isinstance(spec, dict) and spec.get("ask"))]
+	for part in ("orders", "subsets"):
+		found += [f"{part}: {name} needs `of`, the list to choose from" for name, spec in _items(d, part) if isinstance(spec, dict) and not spec.get("of")]
+	never = as_list(d.get("never") or []) if not isinstance(d.get("never"), dict) else [d["never"]]
+	found += [f"never: each line must be names with their values, not {line!r}" for line in never if not isinstance(line, dict)]
+	if found:
+		raise Mistakes(found)
 	values, kinds = {}, {}
 
 	def add(name, kind, made):
@@ -130,7 +138,8 @@ def from_dict(d: dict, ideas: dict | None = None, seed: int = 0) -> Space:
 		elif not made:
 			found.append(f"{name} has no values")
 		else:
-			values[name], kinds[name] = made, kind
+			# 1 and true are different here, though Python calls them equal
+			values[name], kinds[name] = list({json.dumps(value): value for value in made}.values()), kind
 
 	asked = d.get("ideas") or {}
 	for name, listed in (d.get("options") or {}).items():
@@ -158,12 +167,18 @@ def from_dict(d: dict, ideas: dict | None = None, seed: int = 0) -> Space:
 		else:
 			add(name, "subset", [list(chosen) for n in sizes for chosen in itertools.combinations(of, n)])
 
-	space = Space(values, kinds, as_list(d.get("never") or []), d.get("target") or {}, d.get("weights") or {}, d.get("run") or {})
+	if not values and not found:
+		found.append("nothing to vary: give options, orders, subsets or ideas")
+	space = Space(values, kinds, never, d.get("target") or {}, d.get("weights") or {}, d.get("run") or {})
 	if not found:
 		found = _wrong_references(space)
 	if found:
 		raise Mistakes(found)
 	return space
+
+
+def _items(d: dict, part: str):
+	return d[part].items() if isinstance(d.get(part), dict) else ()
 
 
 def _wrong_references(space: Space) -> list[str]:
@@ -444,7 +459,10 @@ def attempt_with(space: Space):
 	"""A function that tries one variation with the file's `run`, or None when there is nothing to run."""
 	if space.run.get("check"):
 		module, _, name = space.run["check"].partition(":")
-		check = getattr(importlib.import_module(module), name)
+		try:
+			check = getattr(importlib.import_module(module), name)
+		except Exception as error:
+			raise Mistakes([f"run: cannot load {space.run['check']} ({type(error).__name__}: {error})"]) from error
 		return lambda choice: _check(check, choice)
 	if space.run.get("command"):
 		return lambda choice: _command(space, choice)
@@ -457,7 +475,7 @@ def _check(check, choice: dict) -> Result:
 	except Exception as error:
 		return Result(choice, [f"{type(error).__name__}: {error}"])
 	if isinstance(answer, dict) and "problems" in answer:
-		return Result(choice, [str(text) for text in answer["problems"]], answer.get("score"))
+		return _result(choice, answer["problems"], answer.get("score"))
 	if isinstance(answer, list):
 		return Result(choice, [str(text) for text in answer])
 	return Result(choice, [f'check returned {answer!r}; it must return a list of problems, or {{"problems": [...], "score": number}}'])
@@ -487,11 +505,18 @@ def _command(space: Space, choice: dict) -> Result:
 			except json.JSONDecodeError:
 				pass
 			break
-	problems = [str(text) for text in told.get("problems") or []]
+	problems = as_list(told.get("problems") or [])
 	if done.returncode and not problems:
 		said = (done.stderr.strip() or done.stdout.strip()).splitlines()
 		problems = [f"exit {done.returncode}" + (f": {said[-1]}" if said else "")]
-	return Result(choice, problems, told.get("score"))
+	return _result(choice, problems, told.get("score"))
+
+
+def _result(choice: dict, problems, score) -> Result:
+	problems = [str(text) for text in as_list(problems or [])]
+	if score is not None and not (_is_number(score) and math.isfinite(score)):
+		return Result(choice, [*problems, f"score must be a number, not {score!r}"])
+	return Result(choice, problems, score)
 
 
 def suspects(results: list[Result], most: int = 3) -> list[tuple[dict, int]]:

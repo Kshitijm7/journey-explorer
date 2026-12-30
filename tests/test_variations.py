@@ -304,3 +304,50 @@ def test_no_suspects_when_everything_failed(folder, capsys):
 	main(["vary", "v.yaml"])
 	out = capsys.readouterr().out
 	assert "suspect" not in out and "everything failed, so the failures cannot be compared with a pass" in out
+
+
+@pytest.mark.parametrize("d, problem", [
+	({"options": ["a", "b"]}, "options: must be names with their values"),
+	({"orders": {"scenes": {"size": 2}}}, "orders: scenes needs `of`, the list to choose from"),
+	({"orders": {"scenes": {"of": ["a", "b"], "size": 3}}}, "scenes has no values"),
+	({"options": {"a": [1]}, "never": ["a"]}, "never: each line must be names with their values, not 'a'"),
+	({"options": {}}, "nothing to vary: give options, orders, subsets or ideas"),
+	({"ideas": {"headline": "a headline"}}, "ideas: headline needs `ask`"),
+])
+def test_wrong_shapes_are_named(d, problem):
+	with pytest.raises(v.Mistakes) as raised:
+		v.from_dict(d)
+	assert raised.value.args[0] == [problem]
+
+
+def test_a_value_listed_twice_counts_once():
+	assert v.from_dict({"options": {"a": [1, 1, 2]}, "orders": {"o": ["x", "x"]}}).total() == 2
+
+
+def test_true_and_one_are_different_values():
+	assert v.from_dict({"options": {"a": [1, True]}}).total() == 2
+
+
+@pytest.mark.parametrize("score", ["high", True, float("nan")])
+def test_a_score_that_is_no_number_is_a_failure(score):
+	result = v._check(lambda choice: {"problems": [], "score": score}, {"a": 1})
+	assert result.score is None and result.problems == [f"score must be a number, not {score!r}"]
+
+
+@pytest.mark.parametrize("args, problem", [
+	(["--limit", "-1"], "--limit must be 0 or more"),
+	(["--strength", "0"], "--strength must be 1 or more"),
+	(["--only", "size=xl"], "--only: size has no value xl"),
+	(["--pick", "nearest"], "--pick nearest needs a target in the file"),
+	(["--ideas", "missing.json"], "cannot read missing.json"),
+])
+def test_cli_wrong_arguments_are_named(folder, capsys, args, problem):
+	write(folder, {"check": "poster_checks:check"})
+	assert main(["vary", "v.yaml", *args]) == 1
+	assert problem in capsys.readouterr().out
+
+
+def test_cli_check_that_cannot_be_loaded_is_named(folder, capsys):
+	write(folder, {"check": "poster_checks:nope"})
+	assert main(["vary", "v.yaml"]) == 1
+	assert "run: cannot load poster_checks:nope" in capsys.readouterr().out

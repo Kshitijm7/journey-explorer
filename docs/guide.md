@@ -1,0 +1,303 @@
+# The complete guide
+
+journey-explorer answers two kinds of question about any project:
+
+| | **Journeys** | **Variations** |
+|---|---|---|
+| Question | Does it hold, whatever people do and in whatever order? | Does it hold, whatever options are combined? And which one is best? |
+| You describe | who acts, which records move, the rules (`world.yaml`) | the options, orders and selections (`variations.yaml`) |
+| Good for | apps, approval flows, orders, bookings, tickets, onboarding | videos and ads made by code, pages, prompts, settings, devices, prices |
+| Main command | `journey-explorer run world.yaml` | `journey-explorer vary variations.yaml` |
+
+If things happen **one after another**, it is a journey. If things are **chosen together**, it is a variation. [Both at once](#6-journeys-and-variations-together) works too.
+
+Contents: [Install](#1-install) · [Make a world](#2-make-a-world) · [Play the journeys](#3-play-the-journeys) · [Vary anything](#4-vary-anything) · [Creative ideas](#5-creative-ideas-by-verbalized-sampling) · [Both together](#6-journeys-and-variations-together) · [Any kind of project](#7-use-it-in-any-kind-of-project) · [Check a hypothesis](#8-check-a-hypothesis) · [When something is odd](#9-when-something-is-odd)
+
+## 1. Install
+
+```bash
+pip install git+https://github.com/Kshitijm7/journey-explorer
+```
+
+Python 3.11 or newer. In Claude Code, install the plugin and say what you want to test; the skills know the rest.
+
+## 2. Make a world
+
+A world is the model of how your system should work. Write it from what the owner says, not from the code: a model copied from the code agrees with every bug in it.
+
+**Ask four questions**
+
+1. Who does something? → `actors`
+2. What changes while they do it, and through which states? → `entities`
+3. What can they do, from where, and where does it lead? → `events`
+4. What must never happen? What must happen at least once? → `rules` and `sometimes`
+
+**Start small.** This is a whole world:
+
+```yaml
+actors: [Salesperson, Accounts]
+
+entities:
+  Order:
+    states: [placed, paid, cancelled]
+    initial: placed
+    final: [paid, cancelled]
+
+events:
+  pay: {actor: Accounts, entity: Order, from: placed, to: paid}
+  cancel: {actor: Salesperson, entity: Order, from: placed, to: cancelled}
+
+rules:
+  - {id: R1, text: A cancelled order holds no money, ref: "Refund policy, section 3"}
+
+sometimes: ["Order:placed-pay"]
+```
+
+**Then add what you need**
+
+| You need | Write |
+|---|---|
+| A choice that changes the outcome | `params: {amount: [part, full]}` and `to_by: {amount: {part: part_paid, full: paid}}` |
+| A choice that does not | `params` alone |
+| An event that makes a new record | `creates: Order` |
+| An event that also moves another record | `also: {Order: done}` |
+| An event that depends on another record | `requires: {Order: [paid]}`; `null` means "does not exist yet" |
+| Several people who may do it | `actor: [Accounts, Manager]` |
+| A rule the model can check by itself | `when: {Order: shipped}` and `forbid: {Lead: lost}` |
+| The usual paths, so random stories get deep | `chains: {main: [win, pay, ship]}` |
+| A question nobody has answered | `differs: [{question: "May a part-paid order be shipped?"}]` |
+
+**Check it, look at it, try it without your system**
+
+```bash
+journey-explorer check world.yaml       # errors, and warnings worth a look
+journey-explorer tree world.yaml        # every branch, dead ends, states nobody can reach
+journey-explorer tree world.yaml --out tree.mmd   # the same as a diagram
+journey-explorer simulate world.yaml    # does the model obey its own rules?
+```
+
+`simulate` needs no adapter, so you can finish the model first.
+
+## 3. Play the journeys
+
+**Write the adapter**, the one piece of code that is yours. It does what your screens do, through the same functions:
+
+```python
+class Adapter:
+    def setup(self): ...                 # once per story
+    def initial(self): ...               # fresh system state
+    def enabled(self, event): ...        # False switches an event off
+    def act(self, event, actor, params, pick):
+        ...                              # "done", "refused" or ("refused", "why")
+    def observe(self): ...               # {"Order": "paid"}; None for a record that does not exist
+    def check(self, rule_id): ...        # rows that break the rule, [] if none
+    def rules(self): ...                 # optional: the rule ids check() knows
+    def look(self, actor, view): ...     # optional: open a screen or list; raise if it breaks
+    def next_journey(self): ...          # optional: point observe() at new records, keep the old ones
+    def drain(self): ...                 # let every actor clear their queue
+    def leftovers(self): ...             # work nobody could clear
+    def teardown(self): ...              # undo everything
+```
+
+`examples/toyshop/adapter.py` is a complete one. Name yours in the world:
+
+```yaml
+run:
+  adapter: myapp.journeys:Adapter
+  test_path: tests/test_journeys.py
+```
+
+**Generate, run, read**
+
+```bash
+journey-explorer generate world.yaml
+journey-explorer run world.yaml
+journey-explorer next world.yaml
+```
+
+`run` first walks to every branch by the shortest way, then plays random stories. It ends with the seed that repeats it and a count of every branch:
+
+| Word | Means | Do |
+|---|---|---|
+| played | it worked at least once | nothing |
+| drifted | the system landed somewhere else than the model says | fix the system, or ask the owner whether the model is wrong |
+| always refused | the system said no every time | read the reasons in `coverage` |
+| switched off | `adapter.enabled` returned False | switch it on, or say why not |
+| never tried | no story got there | look at what stands in front of it |
+
+A failure comes with a short story, such as `win -> pay{"amount": "full"} -> cancel`. Repeat those steps by hand, fix the cause, and keep the story as a test of its own.
+
+**Look harder.** Three switches, each off until you ask for it:
+
+```yaml
+views: {Accounts: [open_orders]}   # open these after every step; one that raises is a finding
+carry: 2                           # a random story plays 2 journeys on the same data
+wrong_actor: true                  # before each step, somebody who may not do it tries it
+```
+
+`views` with `carry` finds the list that breaks only because of an earlier customer. `wrong_actor` finds the missing permission check; `coverage` then prints a table of who could do what. Try both on the toy shop with `SHOP_BUGS=old_orders` and `SHOP_BUGS=roles`.
+
+**Flip one choice.** `journey-explorer butterfly world.yaml` replays a story and changes one choice at a time.
+
+**In CI**, commit the generated test. It needs only `hypothesis`, and without `JOURNEY_SEED` it always plays the same stories. Run `journey-explorer run` with a new seed every night to look further.
+
+## 4. Vary anything
+
+A variations file names what can be combined and how to judge the result:
+
+```yaml
+options:                         # one value of each
+  format: [tall, square, wide]
+  length: [6, 15, 30]
+orders:                          # every order; {of: [...], size: 2} for the first two places only
+  scenes: [hook, product, offer]
+subsets:                         # every selection; without size, from none to all
+  badges: {of: [Free delivery, New], size: [0, 1]}
+
+never:                           # what makes no sense
+  - {format: wide, length: 6}
+  - scenes: {before: [offer, product]}
+
+target: {format: tall, length: 15, scenes: [hook, product, offer]}   # the brief
+weights: {format: 3}                                                 # what matters most in it
+
+run:
+  command: python make.py {file} out/{id}.mp4
+  timeout: 300
+```
+
+`never` compares options with a value or a list of values, orders with `first`, `last`, `before: [a, b]` or `has`, and subsets with `has`.
+
+**Judge a variation** in one of two ways:
+
+- `check: module:function`. A Python function that gets the choice as a dict. It returns a list of problems, empty if there are none, or `{"problems": [...], "score": 87}`.
+- `command: any program`. It runs once per variation. `{file}` becomes a JSON file with the choice, `{id}` a short name for it, `{format}` the value of that option. The same is in the environment as `VARIATION` and `VARIATION_ID`. Exit code 0 is a pass. A last line such as `{"problems": [], "score": 87}` is read too. The command starts without a shell, so write pipes and `&&` in a script.
+
+**Pick which ones to try**
+
+| `--pick` | Tries | Use it when |
+|---|---|---|
+| `all` | every combination: brute force | there are few, or a try is fast. The only one that proves something about all |
+| `pairs` (default) | a small set in which every two values meet once; `--strength 3` for every three | there are too many. Many faults need only one or two values to show |
+| `nearest` | the closest to `target`, nearest first | you have a brief and want what fits it best |
+| `best` | starts at the target and follows the score, one change at a time | the check gives a score |
+| `spread` | the most different from each other | you want a wide choice to look at |
+| `random` | any | you want an unbiased sample |
+
+How near is near: a different value counts 1, a number by how far it is off, an order by how many pairs are swapped, a subset by what it shares. `weights` multiplies. Options that the target does not name do not count.
+
+`--limit N` stops after N, `--seed N` repeats a run, `--list` shows the plan and tries nothing, `--out plan.json` saves it for another tool, `--only format=tall,wide` narrows an option.
+
+**Read the result**
+
+```
+$ journey-explorer vary examples/toyshop/ad.yaml --ideas examples/toyshop/ad_ideas.json --pick all --seed 1
+3,888 combinations exist (1,944 ruled out by never), 1944 tried: 558 passed, 1386 failed, 0 not tried.
+picked by all, seed 1
+suspect: theme=night, ink=black: in 324 of 1386 failures and in no pass
+```
+
+A **suspect** is the smallest group of values that stands in failures and in no pass. After `--pick all` it is certain: black text on the night theme always fails. After any other pick it is a guess, and the output gives you the command that settles it. Add what is truly impossible to `never`, fix the rest.
+
+**From many to one**
+
+1. `--pick pairs` finds what breaks. Fix it, or rule it out.
+2. `--pick nearest` or `--pick best` finds what fits.
+3. `--pick all --only ...` settles the last few, and a person chooses.
+
+## 5. Creative ideas by verbalized sampling
+
+Ask a language model for one headline ten times and you get nearly the same headline ten times. [Verbalized sampling](https://arxiv.org/abs/2510.01171) asks once for many answers, each with the probability the model would give it. The unusual ones come out too, and you can choose how unusual.
+
+```yaml
+options:
+  format: [tall, wide]
+ideas:
+  headline:
+    ask: "The first line of a short ad for a toy shop, at most 8 words"
+    keep: 3                # how many to draw
+    max_probability: 0.1   # leave out what everybody would say; leave this line out to keep all
+```
+
+1. `journey-explorer ideas variations.yaml --count 20` prints the request.
+2. Give it to any model and save the JSON, as in `examples/toyshop/ad_ideas.json`.
+3. `journey-explorer vary variations.yaml --ideas answers.json --pick pairs`.
+
+The tool leaves out answers that say the same, and draws `keep` of the rest, each as likely as its probability. From then on `headline` is an option like any other, so ideas and layouts are tested together. Another `--seed` draws others.
+
+Two things to know. The tool calls no model itself. And the probabilities are what the model says about itself: good for variety, not a measurement of quality. Quality is the job of your check, and of a person.
+
+## 6. Journeys and variations together
+
+Play all journeys once per surrounding: device, language, way of paying, empty or full database.
+
+```yaml
+options:
+  database: [empty, full]
+  language: [en, de]
+run:
+  command: journey-explorer run world.yaml --seed 1 --log journeys-{id}.jsonl
+```
+
+In `setup`, the adapter reads its surrounding:
+
+```python
+surrounding = json.loads(os.environ.get("VARIATION", "{}"))
+```
+
+`--pick pairs` keeps the number of runs small, and the suspects say which surrounding breaks the journeys.
+
+## 7. Use it in any kind of project
+
+The tool knows nothing about your subject. It needs two things: a list of what can happen, and a way to say "this is wrong".
+
+| Project | Use | What varies | What says "wrong" |
+|---|---|---|---|
+| Web or mobile app | journeys | what people do, in which order | rules, drift, crashed screens |
+| API | journeys | calls and their order | status codes, rules on stored data |
+| Videos made by code | [variations](video-variations.md) | format, length, scenes, text | text that does not fit, too short to read, contrast |
+| Web page or design | variations | theme, language, width, content length | overflow, contrast, a missing element |
+| Prompt or AI agent | variations | wording, model, examples, order of parts | a test on the answer; the score is the share that passes |
+| Settings and installation | variations | versions, systems, flags | the exit code of the test suite |
+| Price or rule table | variations with `all` | all inputs | a second, simpler calculation that disagrees |
+| Data import | both | file shape, encoding, order of files | totals that do not match |
+
+It works for any language: journeys talk to your system through a small Python adapter, which may call HTTP or a command line. Variations start any program.
+
+**What makes a good check:** it can fail (try it on something bad first), it says what is wrong in words, and it is fast. Judge the plan before the expensive result.
+
+## 8. Check a hypothesis
+
+A hypothesis is a sentence that could be false. Write it down so that the tool can try to break it.
+
+| Your sentence | Write it as |
+|---|---|
+| "A cancelled order never keeps money" | a rule, then `run` |
+| "Delivery is possible" | `sometimes`, then `run` |
+| "The text fits in every format" | a check, then `vary` |
+| "Version B is better than A" | a score, then `vary --pick all --only version=A,B` |
+
+And read the answer for what it is:
+
+- **It failed once:** the sentence is false. You have the example.
+- **Nothing failed after `--pick all`:** it is true for every combination you listed, as far as your check can see.
+- **Nothing failed after anything else:** not broken yet. The count says how much was not tried.
+
+A better score is a better score, not proof that people like it. For that, show the best few to people.
+
+Underneath, random stories come from [Hypothesis](https://hypothesis.readthedocs.io), the Python library, which also shortens a failure to its smallest story.
+
+## 9. When something is odd
+
+| You see | Because |
+|---|---|
+| `must happen but never did` | a `sometimes` branch was refused, switched off or never tried; `coverage` says which |
+| drift after the first step | `observe()` and the model name the starting state differently |
+| a rule that never fails | nobody checks it: add it to `check` and to `rules()`, then break it on purpose once |
+| `next_journey() must point observe() at new records` | `observe()` still shows the old customer |
+| changes in `world.yaml` do nothing | run `generate` again |
+| `combinations are too many to try without asking` | use `pairs`, or say `--limit` |
+| `everything failed, so the failures cannot be compared with a pass` | the check itself or the command is probably broken; read the first failure |
+| two runs differ | the seed; it is printed at the end |
+
+**What it cannot do.** It plays one person after another, never two at the same moment. It holds one record of each kind. It reaches every branch, not every order of steps. And it finds only what a rule, a view or a check can see.

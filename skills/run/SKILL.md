@@ -22,6 +22,8 @@ Each finding is one of:
 | `rule X broken` | The system broke an owner rule. Fix the system. |
 | `drift` | The system landed in a different state than the model says. Fix the system or ask the owner if the model is wrong. `drift after refused` means the system said no but changed something anyway. |
 | `must happen but never did` | No story reached a `sometimes` branch. See `coverage` for why: refused, switched off or never tried. |
+| `view X of Y crashed` | A list or screen broke. With `(next journey)` in the story, data of an earlier journey is needed for it. |
+| `X did Y, which only Z may do` | A missing permission check. The story ends there, because the data has changed. |
 | `stuck after every actor worked their queue` | Work nobody can clear. |
 
 In the random round, half the steps pick only among events named in `chains`, so stories reach deep states instead of ending early. A step the system refuses is not tried again in the same state within one story, so refusals do not use up the story.

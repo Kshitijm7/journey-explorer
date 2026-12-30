@@ -201,7 +201,16 @@ def _ideas(args) -> int:
 
 
 def _vary(args, seed: int) -> int:
-	answers = json.loads(Path(args.ideas).read_text(encoding="utf-8")) if args.ideas else None
+	if args.limit is not None and args.limit < 0:
+		raise variations.Mistakes(["--limit must be 0 or more"])
+	if args.strength < 1:
+		raise variations.Mistakes(["--strength must be 1 or more"])
+	answers = None
+	if args.ideas:
+		try:
+			answers = json.loads(Path(args.ideas).read_text(encoding="utf-8"))
+		except (OSError, json.JSONDecodeError) as error:
+			raise variations.Mistakes([f"cannot read {args.ideas}: {error}"]) from error
 	space = variations.load(args.world, answers, seed)
 	if args.only:
 		space = space.only(_narrowed(space, args.only))

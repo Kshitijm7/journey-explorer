@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "journey-explorer"
-version = "0.2.0"
+version = "0.4.0"
 description = "Explore every user journey through your system: a tree of every choice, random real-world stories, branch coverage, butterfly checks and what to test next."
 readme = "README.md"
 requires-python = ">=3.11"

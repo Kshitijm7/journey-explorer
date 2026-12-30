@@ -1,5 +1,25 @@
 # Release notes
 
+## 0.4.0
+
+Released together with 0.2.0 and 0.3.0. **Coming from 0.1.0, read the first lines of 0.2.0: a green run can turn red.**
+
+New:
+
+- `vary` tries combinations of anything made from options: `options`, `orders` (permutations) and `subsets` (selections), without what `never` rules out. `--pick` chooses `all` (brute force), `pairs`, `nearest`, `best`, `spread` or `random`. A Python function or any command judges each one, and the result names the smallest groups of values that stand only in failures.
+- `ideas` prints a request for verbalized sampling: many answers from a language model, each with its probability. `vary --ideas` draws from the answers and tests them like any other option.
+- An ad for the toy shop, drawn by code, as an example.
+- A [complete guide](docs/guide.md), a [guide to variations of videos](docs/video-variations.md) and the `vary` skill.
+
+## 0.3.0
+
+New, all off until you ask for them in `world.yaml`:
+
+- `views`: each actor opens their lists and screens after every step. One that raises is a finding.
+- `carry: N`: a random story plays N journeys on the same data. The adapter needs `next_journey()`.
+- `wrong_actor: true`: before each step, somebody who may not do it tries it. `coverage` prints a table of events by actor.
+- `actor` may be a list.
+
 ## 0.2.0
 
 **This can turn a green run red.** A branch listed under `sometimes` that no step reached now fails the generated test, in `guard` and in `explore` mode. Before, only `coverage` mentioned it.

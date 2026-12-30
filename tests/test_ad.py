@@ -1,6 +1,7 @@
 """The code-to-video example: versions of a toy shop ad."""
 
 import json
+import os
 import subprocess
 import sys
 
@@ -67,7 +68,7 @@ def test_journeys_can_run_once_per_variation(tmp_path, monkeypatch, capsys):
 	"""Surroundings times journeys: the shop is played with each combination of bugs and courier."""
 	monkeypatch.chdir(ROOT)
 	test, log = tmp_path / "unused.py", tmp_path / "v.jsonl"
-	generated = ROOT / "examples" / "toyshop" / "test_gen_surroundings.py"
+	generated = ROOT / "examples" / "toyshop" / f"test_gen_surroundings_{os.getpid()}.py"
 	program = tmp_path / "play.py"
 	program.write_text(
 		"import json, os, sys\nfrom journey_explorer.__main__ import main\n"

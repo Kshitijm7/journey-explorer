@@ -44,6 +44,11 @@ differs:
     model: no
     code: not checked
 
+# Three ways to look harder. Take the # away and generate again.
+# views: {Accounts: [open_orders]}   # open this list after every step; finds SHOP_BUGS=old_orders, together with carry
+# carry: 2                           # a random story plays two journeys on the same data
+# wrong_actor: true                  # somebody who may not do it tries it; finds SHOP_BUGS=roles
+
 run:
   adapter: examples.toyshop.adapter:ShopAdapter
   test_path: examples/toyshop/test_journeys.py

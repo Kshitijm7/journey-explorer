@@ -18,6 +18,10 @@ The loop, one skill per step. Run them in order the first time.
 
 Install the CLI once: `pip install git+https://github.com/Kshitijm7/journey-explorer`.
 
+After a green run, look harder: `views`, `carry` and `wrong_actor` in `world.yaml` (skill `model`).
+
+If things are chosen together instead of happening one after another (versions of a video, a page, a prompt, settings), use the skill `vary`. The whole tool is explained in `docs/guide.md`.
+
 ## Rules
 
 - The owner's words are the truth. Code reading only fills gaps; every place they disagree goes into `differs` and becomes a question.
