@@ -15,7 +15,7 @@ from .model import World, apply, start, violations
 
 
 class ModelAdapter:
-	"""A system that does exactly what the model says and refuses nothing."""
+	"""A system that does exactly what the model says and refuses only the wrong actor."""
 
 	world: World
 
@@ -28,7 +28,15 @@ class ModelAdapter:
 	def enabled(self, event):
 		return True
 
+	def next_journey(self):
+		self.initial()
+
+	def look(self, actor, view):
+		pass
+
 	def act(self, event, actor, params, pick):
+		if actor not in self.world.events[event].actors:
+			return "refused"
 		self.state = apply(self.world, self.state, event, params)
 		return "done"
 
@@ -56,6 +64,7 @@ class SimResult:
 	reached: dict[str, int] = field(default_factory=dict)  # branch: how many stories played it
 	unmet: list[str] = field(default_factory=list)
 	walks: int = 0  # stories of the planned round
+	steps: list[coverage.Step] = field(default_factory=list, repr=False)
 
 
 def run(world: World, max_examples: int = 200, steps: int = 12, seed: int = 0, planned: bool = True) -> SimResult:
@@ -74,11 +83,12 @@ def run(world: World, max_examples: int = 200, steps: int = 12, seed: int = 0, p
 				module.TestJourneys("test_journeys").debug()
 			except AssertionError:
 				pass  # the log tells what happened
-		played, _ = coverage.read_log(log, world)
+		lines, _ = coverage.read_log(log, world)
+		played = [step for step in lines if step.kind == "step"]
 		broken = coverage.records(log, "finding", world)
 
 	reached = Counter(edge for _, edge in {(step.story, coverage.edge_of(world, step)) for step in played})
-	result = SimResult(edges=set(reached), reached=dict(reached))
+	result = SimResult(edges=set(reached), reached=dict(reached), steps=lines)
 	result.walks = len({step.story for step in played if step.round == "planned"})
 	if broken:
 		story = [step for step in played if step.story == broken[-1]["story"]]

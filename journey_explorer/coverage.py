@@ -11,7 +11,7 @@ from .model import World, edge_id
 from .tree import Tree
 
 KEYS = ("story", "i", "event", "actor", "params", "pick", "outcome", "before", "after", "predicted")
-OPTIONAL = ("kind", "round", "reason")
+OPTIONAL = ("kind", "round", "reason", "journey")
 
 
 @dataclass
@@ -29,6 +29,7 @@ class Step:
 	kind: str = "step"
 	round: str | None = None
 	reason: str | None = None
+	journey: int = 1
 
 
 @dataclass
@@ -46,6 +47,8 @@ class Coverage:
 	sometimes_unmet: list[str] = field(default_factory=list)
 	stories: int = 0
 	walks: int = 0
+	views: dict[tuple[str, str], str] = field(default_factory=dict)  # (actor, view): opened, crashed or never opened
+	actors: dict[str, dict[str, str]] = field(default_factory=dict)  # event: {actor: what became of it}
 
 
 def read_log(path, world: World | None = None) -> tuple[list[Step], list[str]]:
@@ -67,9 +70,9 @@ def read_log(path, world: World | None = None) -> tuple[list[Step], list[str]]:
 	if others:
 		warnings.append(f"{len(others)} steps skipped, they belong to another world: {', '.join(sorted(set(others)))}")
 	if world:
-		foreign = [step.event for step in steps if step.event not in world.events]
+		foreign = [step.event for step in steps if step.kind != "look" and step.event not in world.events]
 		if foreign:
-			steps = [step for step in steps if step.event in world.events]
+			steps = [step for step in steps if step.kind == "look" or step.event in world.events]
 			warnings.append(f"{len(foreign)} steps skipped, their events are not in this world: {', '.join(sorted(set(foreign)))}")
 	return steps, warnings
 
@@ -124,6 +127,8 @@ def report(world: World, steps: list[Step], tree: Tree) -> Coverage:
 	cov.walks = len({step.story for step in steps if step.round == "planned"})
 	done, drifted, off, refused, reasons = set(), set(), set(), Counter(), {}
 	for step in steps:
+		if step.kind not in ("step", "off"):
+			continue
 		edge = edge_of(world, step)
 		if step.kind == "off":
 			off.add(edge)
@@ -147,10 +152,33 @@ def report(world: World, steps: list[Step], tree: Tree) -> Coverage:
 	cov.off = left & off
 	cov.unreached = left - off
 	cov.outside = (done | drifted) - tree.edges
+	looks = {(step.actor, step.event, step.outcome) for step in steps if step.kind == "look"}
+	for actor, views in world.views.items():
+		for view in views:
+			crashed, opened = (actor, view, "crashed") in looks, (actor, view, "done") in looks
+			cov.views[actor, view] = "crashed" if crashed else "opened" if opened else "never opened"
+	if world.wrong_actor:
+		cov.actors = _who_did_what(world, steps)
 	cov.sometimes_unmet = [
 		want for want in world.sometimes if not any(edge == want or edge.startswith(want + "[") for edge in done)
 	]
 	return cov
+
+
+def _who_did_what(world: World, steps: list[Step]) -> dict[str, dict[str, str]]:
+	seen = {(step.kind, step.event, step.actor, step.outcome) for step in steps}
+	table = {}
+	for name, event in world.events.items():
+		row = table[name] = {}
+		for actor in world.actors:
+			if actor in event.actors:
+				tried = any(("step", name, actor, outcome) in seen for outcome in ("done", "refused"))
+				row[actor] = "allowed" if tried else "allowed, not tried"
+			elif ("probe", name, actor, "done") in seen:
+				row[actor] = "wrongly done"
+			else:
+				row[actor] = "refused" if ("probe", name, actor, "refused") in seen else "not tried"
+	return table
 
 
 def summary(cov: Coverage, tree: Tree) -> str:
@@ -180,4 +208,9 @@ def to_markdown(world: World, cov: Coverage, tree: Tree) -> str:
 	):
 		if entries:
 			lines.append(f"{label}: " + ", ".join(entries))
+	if cov.views:
+		lines.append("Views: " + ", ".join(f"{view} of {actor} {what}" for (actor, view), what in cov.views.items()))
+	if cov.actors:
+		lines += ["", "| event | " + " | ".join(world.actors) + " |", "|---" * (len(world.actors) + 1) + "|"]
+		lines += [f"| {name} | " + " | ".join(row.values()) + " |" for name, row in cov.actors.items()]
 	return "\n".join(lines)

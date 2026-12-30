@@ -22,7 +22,7 @@ class Entity:
 @dataclass
 class Event:
 	name: str
-	actor: str
+	actors: list[str]  # any of them may do it
 	entity: str
 	from_states: list[str]
 	to: str | None = None
@@ -52,6 +52,9 @@ class World:
 	chains: dict[str, list[str]] = field(default_factory=dict)
 	differs: list[dict] = field(default_factory=list)
 	run: dict = field(default_factory=dict)
+	views: dict[str, list[str]] = field(default_factory=dict)
+	carry: int = 1
+	wrong_actor: bool = False
 
 
 def load(path) -> World:
@@ -88,7 +91,7 @@ def from_dict(d: dict) -> World:
 	for name, spec in (d.get("events") or {}).items():
 		events[name] = Event(
 			name=name,
-			actor=spec["actor"],
+			actors=as_list(spec["actor"]),
 			entity=spec["entity"],
 			from_states=as_list(spec.get("from") or []),
 			to=spec.get("to"),
@@ -117,6 +120,9 @@ def from_dict(d: dict) -> World:
 		chains={name: as_list(chain or []) for name, chain in (d.get("chains") or {}).items()},
 		differs=list(d.get("differs") or []),
 		run=dict(d.get("run") or {}),
+		views={actor: as_list(views or []) for actor, views in (d.get("views") or {}).items()},
+		carry=d.get("carry", 1),
+		wrong_actor=bool(d.get("wrong_actor")),
 	)
 
 
@@ -124,8 +130,9 @@ def problems(world: World) -> list[str]:
 	"""Errors in the model, one plain sentence each."""
 	found = []
 	for event in world.events.values():
-		if event.actor not in world.actors:
-			found.append(f"event {event.name}: unknown actor {event.actor}")
+		if not event.actors:
+			found.append(f"event {event.name}: needs an actor")
+		found += [f"event {event.name}: unknown actor {actor}" for actor in event.actors if actor not in world.actors]
 		entity = world.entities.get(event.entity)
 		if not entity:
 			found.append(f"event {event.name}: unknown entity {event.entity}")
@@ -157,6 +164,9 @@ def problems(world: World) -> list[str]:
 			for name, state in part.items():
 				if name not in world.entities or state not in world.entities[name].states:
 					found.append(f"rule {rule.id}: unknown {name}: {state}")
+	found += [f"views: unknown actor {actor}" for actor in world.views if actor not in world.actors]
+	if type(world.carry) is not int or world.carry < 1:
+		found.append(f"carry: must be a whole number from 1, not {world.carry!r}")
 	for chain, names in world.chains.items():
 		found += [f"chain {chain}: unknown event {name}" for name in names if name not in world.events]
 	branches = set()

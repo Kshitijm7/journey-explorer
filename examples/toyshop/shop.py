@@ -1,7 +1,9 @@
-"""The system under test: a tiny in-memory shop with two bugs you can switch on.
+"""The system under test: a tiny in-memory shop with bugs you can switch on.
 
 SHOP_BUGS=refund    cancelling a paid order keeps the money
 SHOP_BUGS=part_pay  a part payment marks the order fully paid
+SHOP_BUGS=old_orders  the list of open orders crashes when an earlier customer has cancelled
+SHOP_BUGS=roles     anybody may cancel an order
 """
 
 import os
@@ -13,12 +15,34 @@ class Refused(Exception):
 
 class Shop:
 	PRICE = 100
+	MAY = {
+		"win": "Salesperson", "lose": "Salesperson", "pay": "Accounts", "ship": "Picker", "deliver": "Courier", "cancel": "Salesperson",
+	}
 
 	def __init__(self):
 		self.bugs = set(filter(None, os.environ.get("SHOP_BUGS", "").split(",")))
+		self.earlier = []
+		self.next_customer()
+
+	def next_customer(self):
+		if hasattr(self, "order") and self.order:
+			self.earlier.append(self.order)
 		self.lead = "new"
 		self.order = None
 		self.money = 0
+
+	def do(self, actor, action, params):
+		"""What every screen calls: check who asks, then act."""
+		if not (action == "cancel" and "roles" in self.bugs):
+			self._need(actor == self.MAY[action], f"{actor} may not {action}")
+		getattr(self, action)(**params)
+
+	def open_orders(self):
+		"""The list on the Accounts screen."""
+		rows = [order for order in [*self.earlier, self.order] if order in ("placed", "part_paid", "paid")]
+		if rows and "old_orders" in self.bugs and "cancelled" in self.earlier:
+			raise KeyError("refund")
+		return rows
 
 	def win(self):
 		self._need(self.lead == "new", "lead is not new")

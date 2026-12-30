@@ -10,6 +10,7 @@ import json
 import os
 import random
 from collections import deque
+from contextlib import contextmanager
 
 from hypothesis import HealthCheck, event, seed, settings, target
 from hypothesis import strategies as st
@@ -19,9 +20,11 @@ MODEL = __MODEL__
 WORLD = __WORLD__
 ADAPTER = __ADAPTER__
 MODE = __MODE__
+STEPS = __STEPS__  # per journey
+CARRY = __CARRY__  # journeys per random story, on the same data
 SETTINGS = settings(
     max_examples=__MAX_EXAMPLES__,
-    stateful_step_count=__STEPS__,
+    stateful_step_count=STEPS * CARRY,
     deadline=None,
     derandomize=False,  # JOURNEY_SEED decides; Hypothesis would switch this on by itself in CI
     database=None,
@@ -29,6 +32,7 @@ SETTINGS = settings(
 )
 FINDINGS = []
 PLAYED = set()
+WRONG = set()  # (event, actor) the planned round has already reported
 MAX_STATES = 100_000  # the planned round looks no further than this many situations
 
 
@@ -101,6 +105,22 @@ def _act(adapter, name, actor, params, pick):
     return answer, None
 
 
+def _label(name, choice):
+    return name + (json.dumps(choice) if choice else "")
+
+
+def _differs(want, real):
+    return {key: [value, real.get(key)] for key, value in want.items() if real.get(key) != value}
+
+
+def _crash(look, actor, view):
+    """What went wrong when this actor opened this view, or None."""
+    try:
+        look(actor, view)
+    except Exception as error:
+        return f"view {view} of {actor} crashed: {type(error).__name__}: {error}"
+
+
 class Story:
     """One journey through the real system. It calls no Hypothesis function, so any round can play it."""
 
@@ -109,14 +129,15 @@ class Story:
     def __init__(self, round_name):
         Story.count += 1
         self.number, self.step_no, self.round, self.trail, self.off = Story.count, 0, round_name, [], set()
+        self.journey, self.journey_steps, self.opened, self.over, self.looked = 1, 0, False, False, set()
         self.adapter = _load(ADAPTER)()
         self.adapter.setup()
         self.adapter.initial()
         self.state = _start()
 
-    def log(self, kind, name, choice, pick, outcome, before, after, predicted, reason=None):
-        _log({"kind": kind, "round": self.round, "story": self.number, "i": self.step_no, "event": name,
-              "actor": MODEL["events"][name]["actor"], "params": choice, "pick": pick, "outcome": outcome,
+    def log(self, kind, name, actor, choice, pick, outcome, before, after, predicted, reason=None):
+        _log({"kind": kind, "round": self.round, "story": self.number, "journey": self.journey, "i": self.step_no,
+              "event": name, "actor": actor, "params": choice, "pick": pick, "outcome": outcome,
               "reason": reason, "before": before, "after": after, "predicted": predicted})
 
     def finding(self, text):
@@ -133,6 +154,62 @@ class Story:
             if rows:
                 self.finding(f"rule {rule_id} broken: {rows}")
 
+    def look(self):
+        """Every actor opens every view of theirs. A view is wrong only when it raises."""
+        look = getattr(self.adapter, "look", None)
+        for actor, views in MODEL["views"].items() if look else ():
+            for view in views:
+                crash = _crash(look, actor, view)
+                outcome = "crashed" if crash else "done"
+                if (actor, view, outcome) not in self.looked:
+                    self.looked.add((actor, view, outcome))
+                    self.log("look", view, actor, {}, 0, outcome, self.state, self.state, self.state, crash)
+                if crash:
+                    self.finding(crash)
+
+    def open(self):
+        """Check the starting state, once per journey."""
+        if not self.opened:
+            self.opened = True
+            self.check_rules(self.adapter.observe())
+            self.look()
+
+    def next_journey(self):
+        """Go on with new records; what the last journey left behind stays."""
+        self.finish()
+        self.adapter.next_journey()
+        self.journey, self.journey_steps, self.opened, self.state = self.journey + 1, 0, False, _start()
+        self.trail.append("(next journey)")
+        wrong = _differs(self.state, self.adapter.observe())
+        if wrong:
+            raise ValueError(f"next_journey() must point observe() at new records; model expected vs real {wrong}")
+
+    def probes(self, moves):
+        """Who could try what they may not do: (event, choice, actor)."""
+        if not MODEL["wrong_actor"]:
+            return []
+        return [(name, choice, who) for name, choice in moves for who in MODEL["actors"] if who not in MODEL["events"][name]["actors"]]
+
+    def probe(self, name, choice, actor, pick):
+        """Somebody who may not do it tries it. Anything but a clean refusal ends the story, because the data has changed."""
+        self.open()
+        self.trail.append(f"{actor} tries {_label(name, choice)}")
+        before = self.adapter.observe()
+        outcome, reason = _act(self.adapter, name, actor, dict(choice), pick)
+        after = self.adapter.observe()
+        self.log("probe", name, actor, choice, pick, outcome, before, after, self.state, reason)
+        changed = _differs(self.state, after)
+        if outcome == "refused" and not changed:
+            self.trail.pop()
+            return
+        self.over = True
+        if self.round == "planned":
+            WRONG.add((name, actor))
+        if outcome == "done":
+            self.finding(f"{actor} did {name}, which only {' or '.join(MODEL['events'][name]['actors'])} may do")
+        else:
+            self.finding(f"{actor} tried {name} and was refused, but changed the system: before vs after {changed}")
+
     def edge(self, name, choice):
         entity = MODEL["events"][name]["entity"]
         return _edge(entity, self.state[entity], name, choice)
@@ -145,24 +222,24 @@ class Story:
                 on.append((name, choice))
             elif self.edge(name, choice) not in self.off:
                 self.off.add(self.edge(name, choice))
-                self.log("off", name, choice, 0, "off", self.state, self.state, self.state)
+                self.log("off", name, MODEL["events"][name]["actors"][0], choice, 0, "off", self.state, self.state, self.state)
         return on
 
-    def take(self, name, choice, pick):
+    def take(self, name, choice, actor, pick):
         """One step on the real system, checked against the model. Returns its branch and played, refused or drifted."""
-        if not self.step_no:
-            self.check_rules(self.adapter.observe())
+        self.open()
         edge = self.edge(name, choice)
-        self.trail.append(name + (json.dumps(choice) if choice else ""))
+        self.trail.append(_label(name, choice) + (f" as {actor}" if len(MODEL["events"][name]["actors"]) > 1 else ""))
         before = self.adapter.observe()
-        outcome, reason = _act(self.adapter, name, MODEL["events"][name]["actor"], dict(choice), pick)
+        outcome, reason = _act(self.adapter, name, actor, dict(choice), pick)
         after = self.adapter.observe()
         predicted = _apply(self.state, name, choice) if outcome == "done" else dict(self.state)
         if outcome == "refused":
             self.trail[-1] += " (refused)"
-        self.log("step", name, choice, pick, outcome, before, after, predicted, reason)
+        self.log("step", name, actor, choice, pick, outcome, before, after, predicted, reason)
         self.step_no += 1
-        drift = {key: [want, after.get(key)] for key, want in predicted.items() if after.get(key) != want}
+        self.journey_steps += 1
+        drift = _differs(predicted, after)
         self.state = {key: after.get(key) for key in predicted}
         result = "drifted" if drift else "played" if outcome == "done" else "refused"
         if drift:
@@ -171,6 +248,7 @@ class Story:
         elif outcome == "done":
             PLAYED.add(edge)
         self.check_rules(after)
+        self.look()
         return edge, result
 
     def finish(self):
@@ -180,10 +258,15 @@ class Story:
             self.finding(f"stuck after every actor worked their queue: {left}")
 
 
-def _blame(error, story):
+@contextmanager
+def _blame(story):
     """Say which story a crash of the adapter or the system belongs to."""
-    if "\nstory: " not in str(error):
-        error.add_note("story: " + (" -> ".join(story.trail) or "(start)"))
+    try:
+        yield
+    except Exception as error:
+        if "\nstory: " not in str(error):
+            error.add_note("story: " + (" -> ".join(story.trail) or "(start)"))
+        raise
 
 
 def _key(state):
@@ -230,22 +313,33 @@ def _ways(graph, blocked):
     return ways
 
 
+AGAIN = "again"
+
+
 def _walk(way, dice):
-    """Play one way on fresh data. Returns the step that could not be taken as the model says, or None."""
-    story, stopped = Story("planned"), None
+    """Play one way on fresh data. Returns the step that could not be taken as the model says, AGAIN when somebody
+    did what they may not do and so ended the story early, or None."""
+    story = Story("planned")
     try:
-        for name, choice in way:
-            here = (_key(story.state), name, _key(choice))
-            if (name, choice) not in story.moves() or story.take(name, choice, dice.randrange(100))[1] != "played":
-                stopped = here
-                break
-        story.finish()
-    except Exception as error:
-        _blame(error, story)
-        raise
+        with _blame(story):
+            for name, choice in way:
+                here, moves = (_key(story.state), name, _key(choice)), story.moves()
+                if (name, choice) not in moves:
+                    story.finish()
+                    return here
+                tries = [probe for probe in story.probes(moves) if (probe[0], probe[2]) not in WRONG]
+                if tries:
+                    story.probe(*dice.choice(tries), dice.randrange(100))
+                    if story.over:
+                        return AGAIN
+                actors = MODEL["events"][name]["actors"]
+                actor = dice.choice(actors) if len(actors) > 1 else actors[0]
+                if story.take(name, choice, actor, dice.randrange(100))[1] != "played":
+                    story.finish()
+                    return here
+            story.finish()
     finally:
         story.adapter.teardown()
-    return stopped
 
 
 def _planned_round(number):
@@ -256,10 +350,12 @@ def _planned_round(number):
     dice, graph, blocked = random.Random(number), _graph(), set()
     ways = _ways(graph, blocked)
     for edge in sorted(ways, key=lambda edge: (-len(ways[edge]), edge)):
-        for _attempt in range(2):
-            if edge in PLAYED or edge not in ways:
-                break
+        tries = 0
+        while tries < 2 and edge not in PLAYED and edge in ways:
             stopped = _walk(ways[edge], dice)
+            if stopped == AGAIN:  # ends, because each time one more wrong actor is known
+                continue
+            tries += 1
             if stopped:
                 blocked.add(stopped)
                 ways = _ways(graph, blocked)
@@ -272,25 +368,41 @@ class Journeys(RuleBasedStateMachine):
         super().__init__()
         self.story, self.edges, self.refused = Story("random"), set(), set()
 
+    def moves(self):
+        """Possible steps here, without those already refused in the same situation of this journey."""
+        here, moves = (self.story.journey, _key(self.story.state)), self.story.moves()
+        return moves, [move for move in moves if (here, move[0], _key(move[1])) not in self.refused]
+
     @rule(data=st.data())
     def step(self, data):
-        here = _key(self.story.state)
-        moves = [
-            move for move in self.story.moves()
-            if (here, move[0], _key(move[1])) not in self.refused
-        ]
-        if not moves:
+        story = self.story
+        if story.over:
             return
+        possible, moves = self.moves()
+        if story.journey < CARRY and (not moves or story.journey_steps >= STEPS):
+            with _blame(story):
+                story.next_journey()
+            possible, moves = self.moves()
+        if not moves or story.journey_steps >= STEPS:
+            return
+        tries = story.probes(possible)
+        if tries:
+            probe = data.draw(st.randoms(use_true_random=False), label="who tries").choice(tries)
+            pick = data.draw(st.integers(0, 99), label="pick to try")
+            with _blame(story):
+                story.probe(*probe, pick)
+            if story.over:
+                return
         forward = [move for move in moves if move[0] in MODEL["chain_events"]]
         if forward and data.draw(st.booleans(), label="follow a chain"):
             moves = forward
         name, choice = data.draw(st.randoms(use_true_random=False), label="dice").choice(moves)  # sampled_from favours list ends
+        actors = MODEL["events"][name]["actors"]
+        actor = data.draw(st.sampled_from(actors), label="actor") if len(actors) > 1 else actors[0]
         pick = data.draw(st.integers(0, 99), label="pick")
-        try:
-            edge, result = self.story.take(name, choice, pick)
-        except Exception as error:
-            _blame(error, self.story)
-            raise
+        here = (story.journey, _key(story.state))
+        with _blame(story):
+            edge, result = story.take(name, choice, actor, pick)
         if result == "played":
             self.edges.add(edge)
             event(edge)
@@ -301,7 +413,8 @@ class Journeys(RuleBasedStateMachine):
     def teardown(self):
         target(float(len(self.edges)), label="branches in one story")
         try:
-            self.story.finish()
+            if not self.story.over:
+                self.story.finish()
         finally:
             self.story.adapter.teardown()
 
@@ -317,6 +430,7 @@ class TestJourneys(_load(__BASE__)):
             self.skipTest("replaying one story")
         FINDINGS.clear()
         PLAYED.clear()
+        WRONG.clear()
         number = int(os.environ.get("JOURNEY_SEED") or 0)
         try:
             if os.environ.get("JOURNEY_PLANNED") != "off":
@@ -344,14 +458,27 @@ class TestJourneys(_load(__BASE__)):
         adapter = _load(ADAPTER)()
         adapter.setup()
         adapter.initial()
-        trajectory = []
+        states, crashes, journey = [], [], 1
+
+        def look():
+            for actor, views in MODEL["views"].items() if getattr(adapter, "look", None) else ():
+                for crash in filter(None, (_crash(adapter.look, actor, view) for view in views)):
+                    crashes.append([len(states), crash])
+
         try:
+            look()
             with open(path, encoding="utf-8") as handle:
                 for line in handle:
                     item = json.loads(line)
+                    if (item.get("journey") or 1) != journey:
+                        journey = item["journey"]
+                        adapter.drain()
+                        adapter.next_journey()
+                        look()
                     _act(adapter, item["event"], item["actor"], item["params"], item["pick"])
-                    trajectory.append(adapter.observe())
+                    states.append(adapter.observe())
+                    look()
             with open(os.environ["JOURNEY_OUT"], "w", encoding="utf-8") as handle:
-                json.dump(trajectory, handle)
+                json.dump({"states": states, "crashes": crashes}, handle)
         finally:
             adapter.teardown()

@@ -18,7 +18,7 @@ class ShopAdapter:
 
 	def act(self, event, actor, params, pick):
 		try:
-			getattr(self.shop, event)(**params)
+			self.shop.do(actor, event, params)
 		except Refused as why:
 			return "refused", str(why)
 		return "done"
@@ -33,6 +33,12 @@ class ShopAdapter:
 		if rule_id == "R2" and self.shop.order == "cancelled" and self.shop.money:
 			return [f"cancelled order still holds {self.shop.money}"]
 		return []
+
+	def look(self, actor, view):
+		getattr(self.shop, view)()
+
+	def next_journey(self):
+		self.shop.next_customer()
 
 	def drain(self):
 		pass

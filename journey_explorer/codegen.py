@@ -18,7 +18,7 @@ def model_dict(world: World) -> dict:
 		},
 		"events": {
 			name: {
-				"actor": e.actor,
+				"actors": e.actors,
 				"entity": e.entity,
 				"from": e.from_states,
 				"to": e.to,
@@ -30,6 +30,9 @@ def model_dict(world: World) -> dict:
 			}
 			for name, e in world.events.items()
 		},
+		"actors": world.actors,
+		"views": world.views,
+		"wrong_actor": world.wrong_actor,
 		"chain_events": sorted({name for chain in world.chains.values() for name in chain}),
 		"sometimes": [str(want) for want in world.sometimes],
 		"rules": [rule.id for rule in world.rules],
@@ -63,6 +66,7 @@ def generate(
 		("__MODE__", repr(mode)),
 		("__MAX_EXAMPLES__", str(int(max_examples))),
 		("__STEPS__", str(int(steps))),
+		("__CARRY__", str(int(world.carry))),
 		("__BASE__", repr(base_class or world.run.get("base_class") or "unittest:TestCase")),
 	):
 		text = text.replace(token, value)

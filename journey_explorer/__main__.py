@@ -44,10 +44,11 @@ def main(argv: list[str] | None = None) -> int:
 		print("\n".join(found))
 		return 1
 	if args.command == "check":
-		print("model is consistent")
-		for text in [*warnings(world), *_unchecked_rules(world)]:
+		errors, notes = _ask_adapter(world)
+		print("\n".join(errors) or "model is consistent")
+		for text in [*warnings(world), *notes]:
 			print(f"warning: {text}")
-		return 0
+		return 1 if errors else 0
 
 	if args.command == "tree":
 		walked = tree.walk(world, args.depth, max_states=args.max_states)
@@ -144,27 +145,35 @@ def main(argv: list[str] | None = None) -> int:
 	return 0
 
 
-def _unchecked_rules(world) -> list[str]:
-	"""Rules that would pass for ever because neither the model nor the adapter checks them."""
+def _ask_adapter(world) -> tuple[list[str], list[str]]:
+	"""Errors and warnings that only show when the adapter is there: rules nobody checks, parts it lacks."""
 	left = [rule.id for rule in world.rules if not (rule.when and rule.forbid)]
 	name = world.run.get("adapter")
-	if not left:
-		return []
+	if not (left or world.views or world.carry > 1):
+		return [], []
 	if not name:
-		return ["rules not verified: run.adapter is not set"]
+		return [], ["rules not verified: run.adapter is not set"]
 	folder = os.getcwd()
 	sys.path.insert(0, folder)
 	try:
 		module, _, cls = name.partition(":")
-		rules = getattr(getattr(importlib.import_module(module), cls)(), "rules", None)
+		adapter = getattr(importlib.import_module(module), cls)()
+		rules = getattr(adapter, "rules", None)
 		checked = {str(rule) for rule in rules()} if rules else None
 	except Exception as error:
-		return [f"rules not verified: cannot load {name} ({type(error).__name__}: {error})"]
+		return [], [f"rules not verified: cannot load {name} ({type(error).__name__}: {error})"]
 	finally:
 		sys.path.remove(folder)
-	if checked is None:
-		return ["rules not verified: the adapter has no rules() that lists what it checks"]
-	return [f"nobody checks rule {rule}" for rule in left if rule not in checked]
+	errors, notes = [], []
+	if world.carry > 1 and not getattr(adapter, "next_journey", None):
+		errors.append(f"carry: {world.carry} needs an adapter with next_journey()")
+	if world.views and not getattr(adapter, "look", None):
+		notes.append("views are listed, but the adapter has no look()")
+	if left and checked is None:
+		notes.append("rules not verified: the adapter has no rules() that lists what it checks")
+	elif left:
+		notes += [f"nobody checks rule {rule}" for rule in left if rule not in checked]
+	return errors, notes
 
 
 if __name__ == "__main__":

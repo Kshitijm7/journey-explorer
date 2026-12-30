@@ -29,7 +29,7 @@ def log(tmp_path):
 
 @pytest.fixture
 def perfect_system(world, monkeypatch):
-	monkeypatch.setattr(butterfly, "replay", lambda story, command, cwd=None: butterfly.predict(world, story))
+	monkeypatch.setattr(butterfly, "replay", lambda story, command, cwd=None: (butterfly.predict(world, story), []))
 
 
 @pytest.mark.parametrize("story", ["0", "540"])
@@ -166,3 +166,13 @@ def test_run_plays_no_planned_round_when_told_so(shop, capsys):
 	assert re.search(r"\([1-9]\d* planned\)", capsys.readouterr().out)
 	shop("run", "--seed", "1", "--planned", "off")
 	assert "(0 planned)" in capsys.readouterr().out
+
+
+def test_carry_needs_an_adapter_that_can_start_the_next_journey(tmp_path, capsys):
+	path = tmp_path / "world.yaml"
+	text = WORLD.read_text(encoding="utf-8").replace("examples.toyshop.adapter:ShopAdapter", "tests.adapters:CannotGoOn")
+	path.write_text(text + "\ncarry: 2\nviews: {Accounts: [open_orders]}\n", encoding="utf-8")
+	assert main(["check", str(path)]) == 1
+	out = capsys.readouterr().out
+	assert "carry: 2 needs an adapter with next_journey()" in out
+	assert "warning: views are listed, but the adapter has no look()" in out

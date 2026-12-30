@@ -39,3 +39,16 @@ def run_shop(tmp_path, world):
 		return done.returncode, done.stdout + done.stderr, log
 
 	return go
+
+
+@pytest.fixture
+def shop_command(world):
+	"""A command that plays the generated test for the world as it is when called."""
+	test = ROOT / "examples" / "toyshop" / f"test_gen_command_{os.getpid()}.py"
+
+	def go():
+		codegen.generate(world, test)
+		return [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(test)]
+
+	yield go
+	test.unlink(missing_ok=True)

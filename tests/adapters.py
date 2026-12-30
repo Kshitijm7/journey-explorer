@@ -71,3 +71,17 @@ class Follows(ModelAdapter):
 
 	def teardown(self):
 		self.calls["teardown"] += 1
+
+
+class RefusesTooLate(ShopAdapter):
+	"""Lets the wrong person cancel, and says no afterwards."""
+
+	def act(self, event, actor, params, pick):
+		if event == "cancel" and actor != "Salesperson":
+			super().act(event, "Salesperson", params, pick)
+			return "refused"
+		return super().act(event, actor, params, pick)
+
+
+class CannotGoOn(ShopAdapter):
+	next_journey = look = None
