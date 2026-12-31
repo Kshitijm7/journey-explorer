@@ -59,3 +59,37 @@ def test_numbers_in_the_video_guide_are_real(capsys, monkeypatch, tmp_path):
 	best = capsys.readouterr().out
 	assert "best: score 96.0" in best and "20 tried" in best and "best: score 96.0" in out
 	assert "after 20 tries" in guide
+
+
+README = (ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def test_readme_lists_every_command(capsys):
+	with pytest.raises(SystemExit):
+		main(["--help"])
+	commands = re.search(r"\{(check,[^}]*)\}", re.sub(r"\s+", "", capsys.readouterr().out))[1].split(",")
+	listed = re.findall(r"^\| `([a-z-]+)` \|", README.split("## Commands")[1].split("## Use cases")[0], re.M)
+	assert sorted(listed) == sorted(commands)
+
+
+def test_output_in_the_readme_is_real(capsys, monkeypatch, tmp_path):
+	monkeypatch.chdir(ROOT)
+	monkeypatch.setenv("TOYSHOP_COURIER", "on")
+	world = "examples/toyshop/world.yaml"
+	main(["check-log", world, "examples/toyshop/events.csv", "--log", str(tmp_path / "none")])
+	for line in capsys.readouterr().out.splitlines()[:2]:
+		assert line in README
+	main(["break", world, "--seed", "1", "--jobs", "4"])
+	out = capsys.readouterr().out
+	assert next(line for line in out.splitlines() if "faults planted" in line) in README
+	assert "ship lets anybody do it: NOBODY NOTICED; switch on wrong_actor" in out
+	main(["vary", "examples/toyshop/ad.yaml", "--ideas", "examples/toyshop/ad_ideas.json", "--confirm", "60", "--seed", "1", "--log", str(tmp_path / "log")])
+	out = capsys.readouterr().out
+	assert next(line for line in out.splitlines() if "combinations exist" in line) in README
+	assert "cause: theme=night, ink=black: confirmed, explains 2 of 11 failures" in out
+
+
+def test_every_bug_of_the_toy_shop_is_in_the_readme():
+	shop = (ROOT / "examples" / "toyshop" / "shop.py").read_text(encoding="utf-8")
+	bugs = re.findall(r"^SHOP_BUGS=(\w+)", shop, re.M)
+	assert len(bugs) == 8 and all(bug in README for bug in bugs)

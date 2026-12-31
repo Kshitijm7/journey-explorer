@@ -1,0 +1,11 @@
+case,time,event,actor,amount
+C1,2026-01-05T09:00,win,Salesperson,
+C1,2026-01-05T09:30,pay,Accounts,full
+C1,2026-01-06T10:00,ship,Picker,
+C1,2026-01-07T14:00,deliver,Courier,
+C2,2026-01-05T11:00,win,Salesperson,
+C2,2026-01-05T11:05,cancel,Salesperson,
+C3,2026-01-06T08:00,win,Salesperson,
+C3,2026-01-06T09:00,ship,Picker,
+C3,2026-01-07T09:00,deliver,Courier,
+C4,2026-01-06T12:00,lose,Salesperson,
