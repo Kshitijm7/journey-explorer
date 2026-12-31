@@ -33,6 +33,8 @@ def rank(
 		items += [Item(3, "fix", f"drift: {edge}, first in story {step.story}, step {step.i + 1}") for edge, step in first.items()]
 		items += [Item(4, "test", f"must happen but never did: {want}") for want in cov.sometimes_unmet]
 		items += [Item(5, "test", f"always refused: {refusal(cov, edge)}") for edge in cov.refused]
+		items += [Item(5, "test", f"never answered: {edge}") for edge in sorted(cov.unknown)]
+		items += [Item(5, "test", f"wrong moment not tried: {name} when {state}") for (name, state), what in cov.moments.items() if what == "not tried"]
 		items += [Item(5, "test", f"switched off by the adapter: {edge}") for edge in sorted(cov.off)]
 		items += [Item(5, "test", f"never tried: {edge}") for edge in sorted(cov.unreached)]
 	for rule in world.rules:

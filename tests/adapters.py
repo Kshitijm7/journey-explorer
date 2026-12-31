@@ -41,6 +41,28 @@ class ListsNoRules(ShopAdapter):
 	rules = None
 
 
+class Unsure(ShopAdapter):
+	"""The answer to a payment gets lost on the way, whether it was taken or not."""
+
+	def act(self, event, actor, params, pick):
+		if event != "pay":
+			return super().act(event, actor, params, pick)
+		if pick % 2:
+			super().act(event, actor, params, pick)
+		return ("unknown", "connection closed")
+
+
+class NoSignals(ShopAdapter):
+	"""As on Windows, where a hanging call cannot be interrupted."""
+
+	def setup(self):
+		import signal
+
+		if hasattr(signal, "SIGALRM"):
+			del signal.SIGALRM
+		super().setup()
+
+
 class Follows(ModelAdapter):
 	"""Follows the model, except for the events a test names."""
 
@@ -85,3 +107,10 @@ class RefusesTooLate(ShopAdapter):
 
 class CannotGoOn(ShopAdapter):
 	next_journey = look = None
+
+
+class CrashesOnPart(ShopAdapter):
+	def act(self, event, actor, params, pick):
+		if params.get("amount") == "part":
+			raise RuntimeError("no change for that")
+		return super().act(event, actor, params, pick)

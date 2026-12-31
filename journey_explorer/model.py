@@ -31,6 +31,7 @@ class Event:
 	creates: str | None = None
 	also: dict[str, str] = field(default_factory=dict)
 	requires: dict[str, str | list[str]] = field(default_factory=dict)
+	twice: str | None = None  # what must become of the same step done again at once: refused, or same (nothing changes)
 
 
 @dataclass
@@ -55,6 +56,10 @@ class World:
 	views: dict[str, list[str]] = field(default_factory=dict)
 	carry: int = 1
 	wrong_actor: bool = False
+	wrong_moment: bool = False
+	together: list[str] = field(default_factory=list)  # events that two people may do at the same moment
+	together_tries: int = 20
+	step_limit: float | None = None  # seconds
 
 
 def load(path) -> World:
@@ -100,6 +105,7 @@ def from_dict(d: dict) -> World:
 			creates=spec.get("creates"),
 			also=dict(spec.get("also") or {}),
 			requires={key: as_list(states) for key, states in (spec.get("requires") or {}).items()},
+			twice=spec.get("twice"),
 		)
 	rules = [
 		Rule(
@@ -111,6 +117,10 @@ def from_dict(d: dict) -> World:
 		)
 		for spec in d.get("rules") or []
 	]
+	together = d.get("together") or []
+	tries = 20
+	if isinstance(together, dict):
+		together, tries = together.get("events", True), together.get("tries", 20)
 	return World(
 		actors=as_list(d.get("actors") or []),
 		entities=entities,
@@ -123,6 +133,10 @@ def from_dict(d: dict) -> World:
 		views={actor: as_list(views or []) for actor, views in (d.get("views") or {}).items()},
 		carry=d.get("carry", 1),
 		wrong_actor=bool(d.get("wrong_actor")),
+		wrong_moment=bool(d.get("wrong_moment")),
+		together=list(events) if together is True else as_list(together),
+		together_tries=tries,
+		step_limit=d.get("step_limit"),
 	)
 
 
@@ -144,6 +158,8 @@ def problems(world: World) -> list[str]:
 			if state not in entity.states:
 				found.append(f"event {event.name}: unknown state {state} of {entity.name}")
 		found += _choice_problems(event)
+		if event.twice not in (None, "refused", "same"):
+			found.append(f"event {event.name}: twice must be refused or same, not {event.twice!r}")
 		for name, wanted in event.requires.items():
 			for state in as_list(wanted):
 				if name not in world.entities or (state is not None and state not in world.entities[name].states):
@@ -167,6 +183,11 @@ def problems(world: World) -> list[str]:
 	found += [f"views: unknown actor {actor}" for actor in world.views if actor not in world.actors]
 	if type(world.carry) is not int or world.carry < 1:
 		found.append(f"carry: must be a whole number from 1, not {world.carry!r}")
+	found += [f"together: unknown event {name}" for name in world.together if name not in world.events]
+	if type(world.together_tries) is not int or world.together_tries < 1:
+		found.append(f"together: tries must be a whole number from 1, not {world.together_tries!r}")
+	if world.step_limit is not None and (type(world.step_limit) not in (int, float) or world.step_limit <= 0):
+		found.append(f"step_limit: must be a number of seconds above 0, not {world.step_limit!r}")
 	for chain, names in world.chains.items():
 		found += [f"chain {chain}: unknown event {name}" for name in names if name not in world.events]
 	branches = set()

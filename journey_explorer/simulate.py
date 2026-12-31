@@ -5,19 +5,21 @@ from __future__ import annotations
 import importlib.util
 import os
 import tempfile
+import threading
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import codegen, coverage, tree
-from .model import World, apply, start, violations
+from .model import World, apply, enabled, start, violations
 
 
 class ModelAdapter:
-	"""A system that does exactly what the model says and refuses only the wrong actor."""
+	"""A system that does exactly what the model says and refuses only the wrong actor and the wrong moment."""
 
 	world: World
+	lock = threading.Lock()
 
 	def setup(self):
 		pass
@@ -35,10 +37,11 @@ class ModelAdapter:
 		pass
 
 	def act(self, event, actor, params, pick):
-		if actor not in self.world.events[event].actors:
-			return "refused"
-		self.state = apply(self.world, self.state, event, params)
-		return "done"
+		with self.lock:
+			if actor not in self.world.events[event].actors or (event, params) not in enabled(self.world, self.state):
+				return "refused"
+			self.state = apply(self.world, self.state, event, params)
+			return "done"
 
 	def observe(self):
 		return dict(self.state)

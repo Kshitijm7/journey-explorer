@@ -25,6 +25,7 @@ def model_dict(world: World) -> dict:
 				"to_by": e.to_by,
 				"creates": e.creates,
 				"also": e.also,
+				"twice": e.twice,
 				"requires": {k: as_list(v) for k, v in e.requires.items()},
 				"choices": choices(e),
 			}
@@ -33,6 +34,8 @@ def model_dict(world: World) -> dict:
 		"actors": world.actors,
 		"views": world.views,
 		"wrong_actor": world.wrong_actor,
+		"wrong_moment": world.wrong_moment,
+		"together": world.together,
 		"chain_events": sorted({name for chain in world.chains.values() for name in chain}),
 		"sometimes": [str(want) for want in world.sometimes],
 		"rules": [rule.id for rule in world.rules],
@@ -66,6 +69,8 @@ def generate(
 		("__MODE__", repr(mode)),
 		("__MAX_EXAMPLES__", str(int(max_examples))),
 		("__STEPS__", str(int(steps))),
+		("__LIMIT__", repr(world.step_limit)),
+		("__TRIES__", str(int(world.together_tries))),
 		("__CARRY__", str(int(world.carry))),
 		("__BASE__", repr(base_class or world.run.get("base_class") or "unittest:TestCase")),
 	):

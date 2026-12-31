@@ -117,6 +117,11 @@ def main(argv: list[str] | None = None) -> int:
 		wanted = {"JOURNEY_LOG": str(Path(args.log).resolve()), "JOURNEY_SEED": str(seed), "JOURNEY_PLANNED": planned}
 		done = subprocess.run(command, env={**os.environ, **wanted})
 		print(f"seed {seed} (repeat with --seed {seed})")
+		hung = coverage.unfinished(args.log, world) if Path(args.log).exists() else None
+		if hung:
+			text = f"{hung['begin']} was not done after {world.step_limit} seconds\nstory: " + " -> ".join(hung["trail"])
+			coverage.log_finding(args.log, world, hung["story"], text)
+			print(f"{text}\nthe step could not be interrupted here, so the run ended with it")
 		if Path(args.log).exists():
 			walked = tree.walk(world, args.depth, max_states=args.max_states)
 			print(coverage.summary(coverage.report(world, coverage.read_log(args.log, world)[0], walked), walked))
@@ -169,7 +174,7 @@ def _ask_adapter(world) -> tuple[list[str], list[str]]:
 	"""Errors and warnings that only show when the adapter is there: rules nobody checks, parts it lacks."""
 	left = [rule.id for rule in world.rules if not (rule.when and rule.forbid)]
 	name = world.run.get("adapter")
-	if not (left or world.views or world.carry > 1):
+	if not (left or world.views or world.together or world.carry > 1):
 		return [], []
 	if not name:
 		return [], ["rules not verified: run.adapter is not set"]
@@ -184,6 +189,8 @@ def _ask_adapter(world) -> tuple[list[str], list[str]]:
 	errors, notes = [], []
 	if world.carry > 1 and not getattr(adapter, "next_journey", None):
 		errors.append(f"carry: {world.carry} needs an adapter with next_journey()")
+	if world.together:
+		notes.append("together: act() is called from two threads at once; give each actor their own session")
 	if world.views and not getattr(adapter, "look", None):
 		notes.append("views are listed, but the adapter has no look()")
 	if left and checked is None:

@@ -2,17 +2,20 @@
 
 Random journeys through the real system, checked against the world model after every step.
 Two rounds: planned walks to every branch, then random stories.
-Env: JOURNEY_SEED=<number> picks the random stories (default 0); JOURNEY_PLANNED=off leaves the planned round out; JOURNEY_LOG=<path> writes one JSON line per step; JOURNEY_REPLAY=<story.jsonl> with JOURNEY_OUT=<path> replays one story and writes the state after each step.
+Env: JOURNEY_SEED=<number> picks the random stories (default 0); JOURNEY_PLANNED=off leaves the planned round out; JOURNEY_SWARM=off makes no story leave steps out; JOURNEY_LOG=<path> writes one JSON line per step; JOURNEY_REPLAY=<story.jsonl> with JOURNEY_OUT=<path> replays one story and writes the state after each step.
 """
 
+import faulthandler
 import importlib
 import json
 import os
 import random
+import signal
+import threading
 from collections import deque
 from contextlib import contextmanager
 
-from hypothesis import HealthCheck, event, seed, settings, target
+from hypothesis import HealthCheck, event, seed, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, rule, run_state_machine_as_test
 
@@ -21,6 +24,8 @@ WORLD = __WORLD__
 ADAPTER = __ADAPTER__
 MODE = __MODE__
 STEPS = __STEPS__  # per journey
+LIMIT = __LIMIT__  # seconds for one step, or None
+TRIES = __TRIES__  # how often two steps are done at the same moment
 CARRY = __CARRY__  # journeys per random story, on the same data
 SETTINGS = settings(
     max_examples=__MAX_EXAMPLES__,
@@ -32,7 +37,8 @@ SETTINGS = settings(
 )
 FINDINGS = []
 PLAYED = set()
-WRONG = set()  # (event, actor) the planned round has already reported
+WRONG = set()  # what the planned round has already found: (kind, event, ...)
+MOMENTS = set()  # (event, choice, state) the planned round has tried at the wrong moment
 MAX_STATES = 100_000  # the planned round looks no further than this many situations
 
 
@@ -95,12 +101,40 @@ def _log(line):
             handle.write(json.dumps({**line, "world": WORLD}) + "\n")
 
 
+class _TooSlow(BaseException):
+    """Not an Exception, so that an adapter which catches everything does not catch this."""
+
+
+@contextmanager
+def _limited():
+    """Interrupt a step that hangs. Where that is not possible (Windows), end the whole run and show where it hung."""
+    if not LIMIT or threading.current_thread() is not threading.main_thread():
+        yield
+    elif hasattr(signal, "SIGALRM"):
+        def stop(*_):
+            raise _TooSlow
+
+        before = signal.signal(signal.SIGALRM, stop)
+        signal.setitimer(signal.ITIMER_REAL, LIMIT)
+        try:
+            yield
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, before)
+    else:
+        faulthandler.dump_traceback_later(LIMIT, exit=True)
+        try:
+            yield
+        finally:
+            faulthandler.cancel_dump_traceback_later()
+
+
 def _act(adapter, name, actor, params, pick):
     """The outcome and, for a refusal, the reason if the adapter gave one."""
     answer = adapter.act(name, actor, params, pick)
-    if isinstance(answer, (tuple, list)) and len(answer) == 2 and answer[0] == "refused":
-        return "refused", str(answer[1])
-    if answer not in ("done", "refused"):
+    if isinstance(answer, (tuple, list)) and len(answer) == 2 and answer[0] in ("refused", "unknown"):
+        return answer[0], str(answer[1])
+    if answer not in ("done", "refused", "unknown"):
         raise ValueError(f'adapter.act("{name}") returned {answer!r}; it must return "done", "refused" or ("refused", "why")')
     return answer, None
 
@@ -116,7 +150,10 @@ def _differs(want, real):
 def _crash(look, actor, view):
     """What went wrong when this actor opened this view, or None."""
     try:
-        look(actor, view)
+        with _limited():
+            look(actor, view)
+    except _TooSlow:
+        return f"view {view} of {actor} was not open after {LIMIT} seconds"
     except Exception as error:
         return f"view {view} of {actor} crashed: {type(error).__name__}: {error}"
 
@@ -130,21 +167,26 @@ class Story:
         Story.count += 1
         self.number, self.step_no, self.round, self.trail, self.off = Story.count, 0, round_name, [], set()
         self.journey, self.journey_steps, self.opened, self.over, self.looked = 1, 0, False, False, set()
+        self.quiet = False  # neither logs nor reports: a way to a situation that was played before
         self.adapter = _load(ADAPTER)()
         self.adapter.setup()
         self.adapter.initial()
         self.state = _start()
 
     def log(self, kind, name, actor, choice, pick, outcome, before, after, predicted, reason=None):
+        if self.quiet:
+            return
         _log({"kind": kind, "round": self.round, "story": self.number, "journey": self.journey, "i": self.step_no,
               "event": name, "actor": actor, "params": choice, "pick": pick, "outcome": outcome,
               "reason": reason, "before": before, "after": after, "predicted": predicted})
 
     def finding(self, text):
+        if self.quiet:
+            return
         message = f"{text}\nstory: " + (" -> ".join(self.trail) or "(start)")
         if MODE == "guard":
             raise AssertionError(message)
-        FINDINGS.append(message)
+        FINDINGS.append((message, self.number))
 
     def check_rules(self, state):
         for rule_id in _violations(state):
@@ -184,6 +226,78 @@ class Story:
         if wrong:
             raise ValueError(f"next_journey() must point observe() at new records; model expected vs real {wrong}")
 
+    def act(self, name, choice, actor, pick):
+        """The outcome, the reason, and whether the time limit ended it. A crash is written down before it goes on."""
+        before = self.adapter.observe()
+        if LIMIT and not self.quiet and not hasattr(signal, "SIGALRM"):
+            _log({"begin": name, "story": self.number, "trail": self.trail})  # a hanging step ends the run
+        try:
+            with _limited():
+                return (*_act(self.adapter, name, actor, dict(choice), pick), False)
+        except _TooSlow:
+            return "unknown", f"not done after {LIMIT} seconds", True
+        except Exception as error:
+            self.log("step", name, actor, choice, pick, "crashed", before, before, self.state, f"{type(error).__name__}: {error}")
+            raise
+
+    def wrong_moments(self):
+        """What the model does not allow here, for records that exist: (event, choice, actor)."""
+        if not MODEL["wrong_moment"]:
+            return []
+        allowed = _enabled(self.state)
+        return [
+            (name, choice, spec["actors"][0]) for name, spec in sorted(MODEL["events"].items())
+            if self.state.get(spec["entity"]) is not None and self.adapter.enabled(name)
+            for choice in spec["choices"] if (name, choice) not in allowed
+        ]
+
+    def try_wrong_moment(self, name, choice, actor, pick):
+        """A step at a moment when the model does not allow it. It must be refused and change nothing."""
+        entity = MODEL["events"][name]["entity"]
+        when = f"{entity} is {self.state[entity]}"
+        key = ("moment", name, self.state[entity])
+        done, changed = self._try("moment", name, choice, actor, pick)
+        if done:
+            self._wrong(key, f"{name} was done at the wrong moment: the model does not allow it when {when}. Is the model wrong, or the system?")
+        elif changed:
+            self._wrong(key, f"{name} was refused at the wrong moment ({when}), but changed the system: before vs after {changed}")
+
+    def again(self, name, choice, actor, pick):
+        """The same step at once a second time, like a double click or a repeated request."""
+        want = MODEL["events"][name]["twice"]
+        self.trail.append(f"{_label(name, choice)} again")
+        outcome, reason, _slow = self.act(name, choice, actor, pick)
+        after = self.adapter.observe()
+        self.log("twice", name, actor, choice, pick, outcome, self.state, after, self.state, reason)
+        changed = _differs(self.state, after)
+        if want == "refused" and outcome == "done":
+            self._wrong(("twice", name), f"{name} again was done, but the second time must be refused")
+        elif changed:
+            self._wrong(("twice", name), f"{name} again changed the system: before vs after {changed}")
+        else:
+            self.check_rules(after)
+            self.trail.pop()
+
+    def _try(self, kind, name, choice, actor, pick):
+        """Do something that must be refused. Returns whether it was done, and what changed."""
+        self.open()
+        self.trail.append(f"{actor} tries {_label(name, choice)}")
+        before = self.adapter.observe()
+        outcome, reason, _slow = self.act(name, choice, actor, pick)
+        after = self.adapter.observe()
+        self.log(kind, name, actor, choice, pick, outcome, before, after, self.state, reason)
+        changed = _differs(self.state, after)
+        if outcome != "done" and not changed:
+            self.trail.pop()
+        return outcome == "done", changed
+
+    def _wrong(self, key, text):
+        """The data has changed in a way the model does not know, so the story ends here."""
+        self.over = True
+        if self.round == "planned":
+            WRONG.add(key)
+        self.finding(text)
+
     def probes(self, moves):
         """Who could try what they may not do: (event, choice, actor)."""
         if not MODEL["wrong_actor"]:
@@ -192,23 +306,11 @@ class Story:
 
     def probe(self, name, choice, actor, pick):
         """Somebody who may not do it tries it. Anything but a clean refusal ends the story, because the data has changed."""
-        self.open()
-        self.trail.append(f"{actor} tries {_label(name, choice)}")
-        before = self.adapter.observe()
-        outcome, reason = _act(self.adapter, name, actor, dict(choice), pick)
-        after = self.adapter.observe()
-        self.log("probe", name, actor, choice, pick, outcome, before, after, self.state, reason)
-        changed = _differs(self.state, after)
-        if outcome == "refused" and not changed:
-            self.trail.pop()
-            return
-        self.over = True
-        if self.round == "planned":
-            WRONG.add((name, actor))
-        if outcome == "done":
-            self.finding(f"{actor} did {name}, which only {' or '.join(MODEL['events'][name]['actors'])} may do")
-        else:
-            self.finding(f"{actor} tried {name} and was refused, but changed the system: before vs after {changed}")
+        done, changed = self._try("probe", name, choice, actor, pick)
+        if done:
+            self._wrong(("probe", name, actor), f"{actor} did {name}, which only {' or '.join(MODEL['events'][name]['actors'])} may do")
+        elif changed:
+            self._wrong(("probe", name, actor), f"{actor} tried {name} and was refused, but changed the system: before vs after {changed}")
 
     def edge(self, name, choice):
         entity = MODEL["events"][name]["entity"]
@@ -231,17 +333,25 @@ class Story:
         edge = self.edge(name, choice)
         self.trail.append(_label(name, choice) + (f" as {actor}" if len(MODEL["events"][name]["actors"]) > 1 else ""))
         before = self.adapter.observe()
-        outcome, reason = _act(self.adapter, name, actor, dict(choice), pick)
+        outcome, reason, slow = self.act(name, choice, actor, pick)
         after = self.adapter.observe()
         predicted = _apply(self.state, name, choice) if outcome == "done" else dict(self.state)
+        if outcome == "unknown":  # it may have been done, may not, or may be done later: both are right, and the story ends
+            self.over = True
+            if not _differs(_apply(self.state, name, choice), after):
+                predicted = _apply(self.state, name, choice)
         if outcome == "refused":
             self.trail[-1] += " (refused)"
+        elif outcome == "unknown" and not slow:
+            self.trail[-1] += " (no answer)"
         self.log("step", name, actor, choice, pick, outcome, before, after, predicted, reason)
         self.step_no += 1
         self.journey_steps += 1
         drift = _differs(predicted, after)
         self.state = {key: after.get(key) for key in predicted}
-        result = "drifted" if drift else "played" if outcome == "done" else "refused"
+        result = "drifted" if drift else "played" if outcome == "done" else outcome
+        if slow:
+            self.finding(f"{name} was not done after {LIMIT} seconds")
         if drift:
             refused = "refused " if outcome == "refused" else ""
             self.finding(f"drift after {refused}{edge}: model expected vs real {drift}")
@@ -327,27 +437,164 @@ def _walk(way, dice):
                 if (name, choice) not in moves:
                     story.finish()
                     return here
-                tries = [probe for probe in story.probes(moves) if (probe[0], probe[2]) not in WRONG]
+                tries = [probe for probe in story.probes(moves) if ("probe", probe[0], probe[2]) not in WRONG]
                 if tries:
                     story.probe(*dice.choice(tries), dice.randrange(100))
                     if story.over:
                         return AGAIN
                 actors = MODEL["events"][name]["actors"]
                 actor = dice.choice(actors) if len(actors) > 1 else actors[0]
-                if story.take(name, choice, actor, dice.randrange(100))[1] != "played":
+                pick = dice.randrange(100)
+                result = story.take(name, choice, actor, pick)[1]
+                if story.over:
+                    return here
+                if result != "played":
                     story.finish()
                     return here
+                if MODEL["events"][name]["twice"] and ("twice", name) not in WRONG:
+                    story.again(name, choice, actor, pick)
+                    if story.over:
+                        return AGAIN
             story.finish()
     finally:
         story.adapter.teardown()
 
 
-def _planned_round(number):
+def _routes(graph):
+    """The shortest way to each situation: {situation: [(event, choice), ...]}."""
+    routes = {_key(_start()): []}
+    for here, moves in graph.items():  # in the order of a breadth-first search
+        for name, choice, _edge_, new in moves:
+            if new in graph:
+                routes.setdefault(new, [*routes[here], (name, choice)])
+    return routes
+
+
+def _go(story, way):
+    """Play a way that is known to work, without a word. False when it does not work now."""
+    story.quiet = True
+    for name, choice in way:
+        actor = MODEL["events"][name]["actors"][0]
+        if (name, choice) not in story.moves() or story.take(name, choice, actor, 0)[1] != "played":
+            return False
+    story.quiet = False
+    return True
+
+
+def _moments_round(number, graph):
+    """Try every step the model does not allow, for each state of its record, at least once."""
+    dice = random.Random(number)
+    for here, way in _routes(graph).items():
+        state = json.loads(here)
+
+        def left(story):
+            return [
+                (name, choice, actor) for name, choice, actor in story.wrong_moments()
+                if (name, _key(choice), state[MODEL["events"][name]["entity"]]) not in MOMENTS
+            ]
+
+        more = True
+        while more:  # a second time only when something was done that must not be
+            more = False
+            story = Story("planned")
+            try:
+                with _blame(story):
+                    if not _go(story, way):
+                        break
+                    for name, choice, actor in left(story):
+                        MOMENTS.add((name, _key(choice), state[MODEL["events"][name]["entity"]]))
+                        story.try_wrong_moment(name, choice, actor, dice.randrange(100))
+                        if story.over:
+                            more = True
+                            break
+            finally:
+                story.adapter.teardown()
+
+
+def _serial(state, steps, after):
+    """Would these steps, one after the other, give these outcomes and end here?"""
+    for name, choice, outcome in steps:
+        if outcome == "done":
+            if (name, choice) not in _enabled(state):
+                return False
+            state = _apply(state, name, choice)
+    return not _differs(state, after)
+
+
+def _both(story, one, two, dice):
+    """Two people act at the same moment. What went wrong, or None. Right is what one order or the other allows."""
+    actors = MODEL["events"][one[0]]["actors"], MODEL["events"][two[0]]["actors"]
+    who = actors[0][0], next((actor for actor in actors[1] if actor != actors[0][0]), actors[1][0])
+    ready, outcomes = threading.Barrier(2), [None, None]
+
+    def act(at, step, actor, pick):
+        try:
+            ready.wait(10)
+            outcomes[at] = _act(story.adapter, step[0], actor, dict(step[1]), pick)[0]
+        except BaseException as error:
+            outcomes[at] = error
+
+    state, seconds = dict(story.state), LIMIT or 30
+    people = [
+        threading.Thread(target=act, args=(at, step, who[at], dice.randrange(100)), daemon=True) for at, step in enumerate((one, two))
+    ]
+    for person in people:
+        person.start()
+    for person in people:
+        person.join(seconds)
+    if any(person.is_alive() for person in people):
+        return f"not done after {seconds} seconds, perhaps each waits for the other"
+    for step, outcome in zip((one, two), outcomes):
+        if isinstance(outcome, BaseException):
+            return f"{_label(*step)} crashed: {type(outcome).__name__}: {outcome}"
+    after = story.adapter.observe()
+    first, second = (*one, outcomes[0]), (*two, outcomes[1])
+    if "unknown" not in outcomes and not _serial(state, (first, second), after) and not _serial(state, (second, first), after):
+        return f"they were {outcomes[0]} and {outcomes[1]}, and ended in {after}; neither order allows that"
+    broken = _violations(after) + [rule_id for rule_id in MODEL["rules"] if story.adapter.check(rule_id)]
+    return f"rule {broken[0]} broken" if broken else None
+
+
+def _together_round(number, graph):
+    """Each two steps that are possible in the same situation, done at the same moment, several times on fresh data."""
+    dice, seen, names = random.Random(number), set(), set(MODEL["together"])
+    for here, way in _routes(graph).items():
+        steps = [(name, choice, edge) for name, choice, edge, _new in graph[here] if name in names]
+        for at, one in enumerate(steps):
+            for two in steps[at:]:
+                if (one[2], two[2]) in seen:
+                    continue
+                seen.add((one[2], two[2]))
+                wrong, played = [], 0
+                for _try in range(TRIES):
+                    story = Story("together")
+                    try:
+                        with _blame(story):
+                            moves = story.moves() if _go(story, way) else []
+                            if one[:2] not in moves or two[:2] not in moves:
+                                break
+                            played += 1
+                            wrong.append(_both(story, one[:2], two[:2], dice))
+                    finally:
+                        story.adapter.teardown()
+                wrong = [text for text in wrong if text]
+                if not played:
+                    continue
+                state = json.loads(here)
+                labels = _label(*one[:2]), _label(*two[:2])
+                story.log("together", one[0], "", one[1], 0, "broke" if wrong else "fine", state, state, state, labels[1])
+                if wrong:
+                    story.trail = [_label(*step) for step in way] + [" + ".join(labels)]
+                    text = max(set(wrong), key=wrong.count)
+                    story.finding(f"{labels[0]} and {labels[1]} at the same moment: wrong {len(wrong)} of {played} times: {text}")
+
+
+def _planned_round(number, graph):
     """Walk to each branch not played yet, longest way first, so the short ones are mostly played along the way.
 
     A step that was refused, drifted or is switched off is not used again; what lies behind it gets one other way.
     """
-    dice, graph, blocked = random.Random(number), _graph(), set()
+    dice, blocked = random.Random(number), set()
     ways = _ways(graph, blocked)
     for edge in sorted(ways, key=lambda edge: (-len(ways[edge]), edge)):
         tries = 0
@@ -366,7 +613,7 @@ class Journeys(RuleBasedStateMachine):
 
     def __init__(self):
         super().__init__()
-        self.story, self.edges, self.refused = Story("random"), set(), set()
+        self.story, self.refused, self.without = Story("random"), set(), None
 
     def moves(self):
         """Possible steps here, without those already refused in the same situation of this journey."""
@@ -383,16 +630,28 @@ class Journeys(RuleBasedStateMachine):
             with _blame(story):
                 story.next_journey()
             possible, moves = self.moves()
-        if not moves or story.journey_steps >= STEPS:
+        if story.journey_steps >= STEPS:
             return
-        tries = story.probes(possible)
-        if tries:
-            probe = data.draw(st.randoms(use_true_random=False), label="who tries").choice(tries)
-            pick = data.draw(st.integers(0, 99), label="pick to try")
-            with _blame(story):
-                story.probe(*probe, pick)
-            if story.over:
-                return
+        for tries, attempt, label in (
+            (story.probes(possible), story.probe, "who tries"),
+            (story.wrong_moments(), story.try_wrong_moment, "what at the wrong moment"),
+        ):
+            if tries:
+                probe = data.draw(st.randoms(use_true_random=False), label=label).choice(tries)
+                pick = data.draw(st.integers(0, 99), label="pick to try")
+                with _blame(story):
+                    attempt(*probe, pick)
+                if story.over:
+                    return
+        if not moves:
+            return
+        if self.without is None:  # half the stories leave some steps out, so that rare mixes of the others appear
+            self.without = set()
+            if os.environ.get("JOURNEY_SWARM") != "off" and data.draw(st.booleans(), label="leave some steps out"):
+                dice = data.draw(st.randoms(use_true_random=False), label="which steps")
+                every = [(name, _key(choice)) for name in sorted(MODEL["events"]) for choice in MODEL["events"][name]["choices"]]
+                self.without = {step for step in every if dice.random() < 0.5}
+        moves = [move for move in moves if (move[0], _key(move[1])) not in self.without] or moves
         forward = [move for move in moves if move[0] in MODEL["chain_events"]]
         if forward and data.draw(st.booleans(), label="follow a chain"):
             moves = forward
@@ -403,15 +662,16 @@ class Journeys(RuleBasedStateMachine):
         here = (story.journey, _key(story.state))
         with _blame(story):
             edge, result = story.take(name, choice, actor, pick)
+        if result == "played" and MODEL["events"][name]["twice"] and data.draw(st.booleans(), label="twice"):
+            with _blame(story):
+                story.again(name, choice, actor, pick)
         if result == "played":
-            self.edges.add(edge)
             event(edge)
         elif result == "refused":
             self.refused.add((here, name, _key(choice)))
             event("refused:" + edge)
 
     def teardown(self):
-        target(float(len(self.edges)), label="branches in one story")
         try:
             if not self.story.over:
                 self.story.finish()
@@ -431,10 +691,16 @@ class TestJourneys(_load(__BASE__)):
         FINDINGS.clear()
         PLAYED.clear()
         WRONG.clear()
+        MOMENTS.clear()
         number = int(os.environ.get("JOURNEY_SEED") or 0)
         try:
             if os.environ.get("JOURNEY_PLANNED") != "off":
-                _planned_round(number)
+                graph = _graph()
+                _planned_round(number, graph)
+                if MODEL["wrong_moment"]:
+                    _moments_round(number, graph)
+                if MODEL["together"]:
+                    _together_round(number, graph)
             run_state_machine_as_test(seed(number)(Journeys), settings=SETTINGS)
         except Exception as error:  # shrunk by now; Hypothesis raises several distinct failures as a group
             for each in getattr(error, "exceptions", [error]):
@@ -442,9 +708,9 @@ class TestJourneys(_load(__BASE__)):
                 text = "\n".join([text, *(note for note in getattr(each, "__notes__", []) if note.startswith("story: "))])
                 _log({"finding": text, "story": Story.count})
             raise
-        found = list(dict.fromkeys(FINDINGS))
-        for text in found:
-            _log({"finding": text})
+        for text, story in FINDINGS:
+            _log({"finding": text, "story": story})
+        found = list(dict.fromkeys(text for text, _story in FINDINGS))
         never = _never_happened()
         if never:
             found.append("must happen but never did: " + ", ".join(never))
@@ -452,33 +718,45 @@ class TestJourneys(_load(__BASE__)):
             raise AssertionError(f"==== FINDINGS ({len(found)})\n\n" + "\n\n".join(found) if MODE == "explore" else found[0])
 
     def test_replay(self):
+        """Play recorded stories again. A line of the file is a step; its `flip` says which story it belongs to."""
         path = os.environ.get("JOURNEY_REPLAY")
         if not path:
             self.skipTest("set JOURNEY_REPLAY to replay one story")
-        adapter = _load(ADAPTER)()
+        stories = {}
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                item = json.loads(line)
+                stories.setdefault(item.get("flip", 0), []).append(item)
+        with open(os.environ["JOURNEY_OUT"], "w", encoding="utf-8") as handle:
+            json.dump([_replay(stories[number]) for number in sorted(stories)], handle)
+
+
+def _replay(items):
+    """The state after each step, the views that crashed after how many steps, and the error that ended it, if any."""
+    states, crashes, journey, error = [], [], 1, None
+    adapter = _load(ADAPTER)()
+
+    def look():
+        for actor, views in MODEL["views"].items() if getattr(adapter, "look", None) else ():
+            for crash in filter(None, (_crash(adapter.look, actor, view) for view in views)):
+                crashes.append([len(states), crash])
+
+    try:
         adapter.setup()
         adapter.initial()
-        states, crashes, journey = [], [], 1
-
-        def look():
-            for actor, views in MODEL["views"].items() if getattr(adapter, "look", None) else ():
-                for crash in filter(None, (_crash(adapter.look, actor, view) for view in views)):
-                    crashes.append([len(states), crash])
-
-        try:
+        look()
+        for item in items:
+            if (item.get("journey") or 1) != journey:
+                journey = item["journey"]
+                adapter.drain()
+                adapter.next_journey()
+                look()
+            with _limited():
+                _act(adapter, item["event"], item["actor"], item["params"], item["pick"])
+            states.append(adapter.observe())
             look()
-            with open(path, encoding="utf-8") as handle:
-                for line in handle:
-                    item = json.loads(line)
-                    if (item.get("journey") or 1) != journey:
-                        journey = item["journey"]
-                        adapter.drain()
-                        adapter.next_journey()
-                        look()
-                    _act(adapter, item["event"], item["actor"], item["params"], item["pick"])
-                    states.append(adapter.observe())
-                    look()
-            with open(os.environ["JOURNEY_OUT"], "w", encoding="utf-8") as handle:
-                json.dump({"states": states, "crashes": crashes}, handle)
-        finally:
-            adapter.teardown()
+    except (Exception, _TooSlow) as raised:
+        error = "too slow" if isinstance(raised, _TooSlow) else f"{type(raised).__name__}: {raised}"
+    finally:
+        adapter.teardown()
+    return {"states": states, "crashes": crashes, "error": error}

@@ -29,7 +29,7 @@ def log(tmp_path):
 
 @pytest.fixture
 def perfect_system(world, monkeypatch):
-	monkeypatch.setattr(butterfly, "replay", lambda story, command, cwd=None: (butterfly.predict(world, story), []))
+	monkeypatch.setattr(butterfly, "replay", lambda stories, command, cwd=None: [{"states": butterfly.predict(world, story), "crashes": [], "error": None} for story in stories])
 
 
 @pytest.mark.parametrize("story", ["0", "540"])

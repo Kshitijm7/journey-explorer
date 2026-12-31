@@ -34,11 +34,12 @@ class Step:
 
 @dataclass
 class Coverage:
-	"""Every branch of the tree stands in exactly one of drifted, reached, refused, off and unreached."""
+	"""Every branch of the tree stands in exactly one of drifted, reached, refused, unknown, off and unreached."""
 
 	drifted: set[str] = field(default_factory=set)
 	reached: set[str] = field(default_factory=set)
 	refused: dict[str, int] = field(default_factory=dict)
+	unknown: set[str] = field(default_factory=set)  # the answer never came: hung, crashed or lost
 	off: set[str] = field(default_factory=set)
 	unreached: set[str] = field(default_factory=set)
 	reasons: dict[str, list[str]] = field(default_factory=dict)
@@ -49,6 +50,8 @@ class Coverage:
 	walks: int = 0
 	views: dict[tuple[str, str], str] = field(default_factory=dict)  # (actor, view): opened, crashed or never opened
 	actors: dict[str, dict[str, str]] = field(default_factory=dict)  # event: {actor: what became of it}
+	moments: dict[tuple[str, str], str] = field(default_factory=dict)  # (event, state): refused, wrongly done or not tried
+	pairs: dict[tuple[str, str, str], str] = field(default_factory=dict)  # (state, step, step) done at once: broke or not seen to break
 
 
 def read_log(path, world: World | None = None) -> tuple[list[Step], list[str]]:
@@ -59,7 +62,7 @@ def read_log(path, world: World | None = None) -> tuple[list[Step], list[str]]:
 			continue
 		try:
 			item = json.loads(line)
-			if "finding" in item or "butterfly" in item:
+			if "finding" in item or "butterfly" in item or "begin" in item:
 				continue
 			if world and not _mine(item, world):
 				others.append(str(item["world"]))
@@ -106,6 +109,21 @@ def read_findings(path, world: World) -> list[str]:
 	return list(shortest.values())
 
 
+def unfinished(path, world: World) -> dict | None:
+	"""The step during which the run ended, when a hanging step could not be interrupted."""
+	lines = [line for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
+	try:
+		last = json.loads(lines[-1]) if lines else {}
+	except json.JSONDecodeError:
+		return None
+	return last if "begin" in last and _mine(last, world) else None
+
+
+def log_finding(path, world: World, story: int, text: str) -> None:
+	with open(path, "a", encoding="utf-8") as handle:
+		handle.write("\n" + json.dumps({"finding": text, "story": story, "world": world.run.get("adapter")}) + "\n")
+
+
 def log_mismatches(path, world: World, story: int, found: list[str]) -> None:
 	"""Keep the result of a butterfly check; it replaces an earlier one of the same story."""
 	with open(path, "a", encoding="utf-8") as handle:
@@ -123,9 +141,9 @@ def edge_of(world: World, step: Step) -> str:
 
 
 def report(world: World, steps: list[Step], tree: Tree) -> Coverage:
-	cov = Coverage(stories=len({step.story for step in steps}))
+	cov = Coverage(stories=len({step.story for step in steps if step.round != "together"}))
 	cov.walks = len({step.story for step in steps if step.round == "planned"})
-	done, drifted, off, refused, reasons = set(), set(), set(), Counter(), {}
+	done, drifted, unknown, off, refused, reasons = set(), set(), set(), set(), Counter(), {}
 	for step in steps:
 		if step.kind not in ("step", "off"):
 			continue
@@ -137,6 +155,8 @@ def report(world: World, steps: list[Step], tree: Tree) -> Coverage:
 			drifted.add(edge)
 		elif step.outcome == "done":
 			done.add(edge)
+		elif step.outcome in ("unknown", "crashed"):
+			unknown.add(edge)
 		else:
 			refused[edge] += 1
 			if step.reason:
@@ -149,6 +169,8 @@ def report(world: World, steps: list[Step], tree: Tree) -> Coverage:
 	cov.refused = {edge: refused[edge] for edge in sorted(left & set(refused))}
 	cov.reasons = {edge: [text for text, _ in reasons[edge].most_common(3)] for edge in cov.refused if edge in reasons}
 	left -= set(refused)
+	cov.unknown = left & unknown
+	left -= unknown
 	cov.off = left & off
 	cov.unreached = left - off
 	cov.outside = (done | drifted) - tree.edges
@@ -157,12 +179,35 @@ def report(world: World, steps: list[Step], tree: Tree) -> Coverage:
 		for view in views:
 			crashed, opened = (actor, view, "crashed") in looks, (actor, view, "done") in looks
 			cov.views[actor, view] = "crashed" if crashed else "opened" if opened else "never opened"
+	if world.wrong_moment:
+		cov.moments = _wrong_moments(world, steps, tree)
+	for step in steps:
+		if step.kind == "together":
+			first = step.event + (json.dumps(step.params) if step.params else "")
+			state = step.before.get(world.events[step.event].entity)
+			cov.pairs[state, first, step.reason] = "broke" if step.outcome == "broke" else "not seen to break"
 	if world.wrong_actor:
 		cov.actors = _who_did_what(world, steps)
 	cov.sometimes_unmet = [
 		want for want in world.sometimes if not any(edge == want or edge.startswith(want + "[") for edge in done)
 	]
 	return cov
+
+
+def _wrong_moments(world: World, steps: list[Step], tree: Tree) -> dict[tuple[str, str], str]:
+	"""For each event, the reachable states of its record from which the model never allows it."""
+	tried = {}
+	for step in steps:
+		if step.kind == "moment":
+			key = (step.event, step.predicted.get(world.events[step.event].entity))
+			tried[key] = "wrongly done" if step.outcome == "done" or tried.get(key) == "wrongly done" else "refused"
+	found = {
+		(name, state): "not tried"
+		for name, event in world.events.items()
+		for entity, state in sorted(tree.states)
+		if entity == event.entity and state not in event.from_states
+	}
+	return found | tried
 
 
 def _who_did_what(world: World, steps: list[Step]) -> dict[str, dict[str, str]]:
@@ -187,7 +232,8 @@ def summary(cov: Coverage, tree: Tree) -> str:
 	return (
 		f"Stories: {cov.stories} ({cov.walks} planned), attempts to shorten a failure included.\n"
 		f"{exist}: {len(cov.reached)} played ({100 * len(cov.reached) // (len(tree.edges) or 1)}%), {len(cov.drifted)} drifted, "
-		f"{len(cov.refused)} always refused, {len(cov.off)} switched off, {len(cov.unreached)} never tried."
+		f"{len(cov.refused)} always refused, {len(cov.off)} switched off, {len(cov.unreached)} never tried"
+		+ (f", {len(cov.unknown)} never answered." if cov.unknown else ".")
 	)
 
 
@@ -202,6 +248,7 @@ def to_markdown(world: World, cov: Coverage, tree: Tree) -> str:
 		("Must happen but never did", cov.sometimes_unmet),
 		("Drifted (the real state differs from the model)", sorted(cov.drifted)),
 		("Always refused", [refusal(cov, edge) for edge in cov.refused]),
+		("Never answered (hung, crashed or lost)", sorted(cov.unknown)),
 		("Switched off by the adapter", sorted(cov.off)),
 		("Never tried", sorted(cov.unreached)),
 		("Played outside the tree", sorted(cov.outside)),
@@ -210,6 +257,17 @@ def to_markdown(world: World, cov: Coverage, tree: Tree) -> str:
 			lines.append(f"{label}: " + ", ".join(entries))
 	if cov.views:
 		lines.append("Views: " + ", ".join(f"{view} of {actor} {what}" for (actor, view), what in cov.views.items()))
+	if cov.moments:
+		what = Counter(cov.moments.values())
+		lines.append(
+			f"Wrong moments: {len(cov.moments)} exist, {what['refused']} refused, {what['wrongly done']} wrongly done, {what['not tried']} not tried"
+		)
+		for label in ("wrongly done", "not tried"):
+			if what[label]:
+				lines.append(f"  {label}: " + ", ".join(f"{name} when {state}" for (name, state), text in cov.moments.items() if text == label))
+	if cov.pairs:
+		broke = [f"{one} + {two} when {state}" for (state, one, two), text in cov.pairs.items() if text == "broke"]
+		lines.append(f"Two at once: {len(cov.pairs)} pairs tried, {len(broke)} broke" + (": " + ", ".join(broke) if broke else " (not seen, which is not a proof)"))
 	if cov.actors:
 		lines += ["", "| event | " + " | ".join(world.actors) + " |", "|---" * (len(world.actors) + 1) + "|"]
 		lines += [f"| {name} | " + " | ".join(row.values()) + " |" for name, row in cov.actors.items()]
