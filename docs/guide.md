@@ -127,15 +127,32 @@ journey-explorer next world.yaml
 
 A failure comes with a short story, such as `win -> pay{"amount": "full"} -> cancel`. Repeat those steps by hand, fix the cause, and keep the story as a test of its own.
 
-**Look harder.** Three switches, each off until you ask for it:
+**Look harder.** Each of these is off until you ask for it:
 
 ```yaml
 views: {Accounts: [open_orders]}   # open these after every step; one that raises is a finding
 carry: 2                           # a random story plays 2 journeys on the same data
 wrong_actor: true                  # before each step, somebody who may not do it tries it
+wrong_moment: true                 # every step is tried when the model does not allow it
+together: [pay, cancel]            # two of these at the same moment, 20 times
+step_limit: 30                     # seconds; a step that hangs becomes a finding
 ```
 
-`views` with `carry` finds the list that breaks only because of an earlier customer. `wrong_actor` finds the missing permission check; `coverage` then prints a table of who could do what. Try both on the toy shop with `SHOP_BUGS=old_orders` and `SHOP_BUGS=roles`.
+And at an event, `twice: refused` or `twice: same` does it a second time at once, like a double click.
+
+`views` with `carry` finds the list that breaks only because of an earlier customer. `wrong_actor` finds the missing permission check; `coverage` then prints a table of who could do what. `wrong_moment` finds the step that nobody guards, such as shipping an unpaid order; its question is always "is the model wrong, or the system?". `together` finds the payment that is taken twice. Try them on the toy shop: every switch has its bug in `examples/toyshop/shop.py`.
+
+For `together`, `act` is called from two threads at once. Give each actor their own session and database connection. A test that wraps everything in one database transaction cannot show such a fault. The output says "wrong 7 of 20 times" or "not seen", never "safe".
+
+When a system may or may not have done a step, for example after a lost connection, let `act` return `"unknown"`. The story then ends without blaming anybody.
+
+**Would your checks notice?** A rule that cannot fail protects nothing. `journey-explorer break world.yaml --jobs 4` plants one fault at a time between the test and your adapter (a step does nothing, is done twice, is always refused, anybody may do it, any moment is accepted) and tells which check noticed, or that nobody did and what to switch on. Your system is not touched. It cannot prove a rule of your own: for that, break the system by hand once and see the rule fail.
+
+**Keep a failure.** `journey-explorer keep world.yaml` writes each failure of the last run as a short test into `test_kept.py` next to the generated one. It is red until the fault is fixed, and stays as a guard afterwards.
+
+**Real events.** `journey-explorer check-log world.yaml events.csv` steps real cases through the model and names the first step that does not fit. It needs no adapter: a CSV with the columns `case`, `time`, `event` and, if you have it, `actor`. A history of states with `from` and `to` is even better. Other column names: `--columns case=order_id,event=step`. It also shows what people do and your tests never play.
+
+No model yet? `journey-explorer draft events.csv --out world.yaml` draws a first one from such a file. It shows what was seen, not what is allowed. The rules still come from the owner.
 
 **Flip one choice.** `journey-explorer butterfly world.yaml` replays a story and changes one choice at a time.
 
@@ -320,5 +337,7 @@ Underneath, random stories come from [Hypothesis](https://hypothesis.readthedocs
 | `combinations are too many to try without asking` | use `pairs`, or say `--limit` |
 | `everything failed, so the failures cannot be compared with a pass` | the check itself or the command is probably broken; read the first failure |
 | two runs differ | the seed; it is printed at the end |
+| `at the wrong moment ... Is the model wrong, or the system?` | the model is incomplete, or a guard is missing; ask the owner |
+| `the step could not be interrupted here` | on Windows a hanging step ends the whole run; its story is still in the log, and `next` shows it |
 
-**What it cannot do.** It plays one person after another, never two at the same moment. It holds one record of each kind. It reaches every branch, not every order of steps. And it finds only what a rule, a view or a check can see.
+**What it cannot do.** Two at the same moment means two single steps, not two whole journeys. It holds one record of each kind. It reaches every branch, not every order of steps. And it finds only what a rule, a view or a check can see.

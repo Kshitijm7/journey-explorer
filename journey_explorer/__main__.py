@@ -10,16 +10,19 @@ import random
 import shlex
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-from . import butterfly, codegen, coverage, next as next_items, simulate, tree, variations, vary
+from . import butterfly, codegen, coverage, doubt, keep, logs, next as next_items, simulate, tree, variations, vary
 from .model import load, problems, warnings
 
 
 def main(argv: list[str] | None = None) -> int:
 	parser = argparse.ArgumentParser(prog="journey-explorer", description="Explore every user journey through your system.")
-	parser.add_argument("command", choices=["check", "tree", "simulate", "generate", "run", "coverage", "butterfly", "next", "vary", "ideas"])
-	parser.add_argument("world", help="path to world.yaml (vary, ideas: the file with the options)")
+	parser.add_argument("command", choices=["check", "tree", "simulate", "generate", "run", "coverage", "butterfly", "next", "keep", "break", "check-log", "draft", "vary", "ideas"])
+	parser.add_argument("world", help="path to world.yaml (vary, ideas: the file with the options; draft: the file with real events)")
+	parser.add_argument("events", nargs="?", help="check-log: the file with real events (CSV or JSON lines)")
+	parser.add_argument("--columns", help="check-log, draft: other column names, as in case=order_id,event=step")
 	parser.add_argument("--depth", type=int, default=8, help="tree: count paths up to this many steps (default 8)")
 	parser.add_argument("--max-states", type=int, default=tree.MAX_STATES, help="stop walking the model after this many situations")
 	parser.add_argument("--out", help="output file (generate: test file; tree: .json or .mmd)")
@@ -33,7 +36,7 @@ def main(argv: list[str] | None = None) -> int:
 	parser.add_argument("--strength", type=int, default=2, help="vary --pick pairs: 2 for every pair of values, 3 for every triple")
 	parser.add_argument("--only", action="append", default=[], metavar="OPTION=VALUE[,VALUE]", help="vary: narrow an option")
 	parser.add_argument("--ideas", action="append", default=[], help="vary: JSON file with a language model's answers; give it again for more files")
-	parser.add_argument("--jobs", type=int, default=1, help="vary: how many commands to run at the same time (default 1)")
+	parser.add_argument("--jobs", type=int, default=1, help="vary, break: how many to run at the same time (default 1)")
 	parser.add_argument("--resume", action="store_true", help="vary: take over what passed in the last run, try the rest")
 	parser.add_argument("--confirm", type=int, nargs="?", const=20, metavar="N", help="vary: settle what causes the failures with up to N more tries (default 20)")
 	parser.add_argument("--angles", nargs="?", const="", metavar="FILE", help="ideas: ask for angles first; with the answer as FILE, ask for one idea per angle")
@@ -52,6 +55,9 @@ def main(argv: list[str] | None = None) -> int:
 		except variations.Mistakes as mistakes:
 			print("\n".join(mistakes.args[0]))
 			return 1
+
+	if args.command == "draft":
+		return _draft(args)
 
 	args.log = args.log or "journeys.jsonl"
 	args.limit = 20 if args.limit is None else args.limit
@@ -129,6 +135,21 @@ def main(argv: list[str] | None = None) -> int:
 			print(f"no log at {args.log}: no step was played")
 		return done.returncode
 
+	if args.command == "check-log":
+		return _check_log(args, world)
+
+	if args.command == "break":
+		return _break(args, world, seed, command if world.run.get("command") else None)
+
+	if args.command == "keep":
+		if not Path(args.log).exists():
+			print(f"no log at {args.log}; run first")
+			return 1
+		path = args.out or world.run.get("kept_path") or str(Path(test_path).with_name("test_kept.py"))
+		names, notes = keep.keep(world, args.log, path)
+		print("\n".join([*(f"kept {name} in {path}" for name in names), *notes]) or "the last run found nothing to keep")
+		return 0
+
 	steps, skipped = coverage.read_log(args.log, world) if Path(args.log).exists() else ([], [f"no log at {args.log}"])
 	for warning in skipped:
 		print(f"warning: {warning}")
@@ -168,6 +189,54 @@ def main(argv: list[str] | None = None) -> int:
 		failures, mismatches = coverage.read_findings(args.log, world), coverage.read_mismatches(args.log, world)
 	print(next_items.to_markdown(next_items.rank(world, walked, cov, failures, mismatches)))
 	return 0
+
+
+def _columns(args) -> dict[str, str]:
+	return dict(item.split("=", 1) for item in args.columns.split(",") if "=" in item) if args.columns else {}
+
+
+def _draft(args) -> int:
+	try:
+		text = logs.draft(logs.read(args.world, _columns(args)))
+	except (OSError, ValueError) as error:
+		print(f"cannot read {args.world}: {error}")
+		return 1
+	if not args.out:
+		print(text)
+	elif Path(args.out).exists():
+		print(f"{args.out} is there already; choose another --out")
+		return 1
+	else:
+		Path(args.out).write_text(text, encoding="utf-8")
+		print(f"wrote {args.out}; it shows what was seen, not what is allowed")
+	return 0
+
+
+def _check_log(args, world) -> int:
+	if not args.events:
+		print("give the file with real events: journey-explorer check-log world.yaml events.csv")
+		return 1
+	try:
+		found = logs.compare(world, logs.read(args.events, _columns(args)))
+	except (OSError, ValueError) as error:
+		print(f"cannot read {args.events}: {error}")
+		return 1
+	walked, played = tree.walk(world, args.depth, max_states=args.max_states), None
+	if Path(args.log).exists():
+		played = coverage.report(world, coverage.read_log(args.log, world)[0], walked).reached
+	print(logs.to_text(world, found, walked.edges, played))
+	return 1 if found.mismatches else 0
+
+
+def _break(args, world, seed, command) -> int:
+	with tempfile.TemporaryDirectory() as folder:
+		try:
+			results = doubt.plant(world, folder, seed, max(args.jobs, 1), command=command, examples=args.examples or 10)
+		except doubt.AlreadyRed as red:
+			print(red)
+			return 1
+	print(doubt.to_text(world, results))
+	return 0 if all(result.noticed or result.stopped for result in results) else 1
 
 
 def _ask_adapter(world) -> tuple[list[str], list[str]]:

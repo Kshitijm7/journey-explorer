@@ -11,7 +11,7 @@ description: Write or update the world.yaml for journey-explorer. Use when start
 |---|---|
 | `actors` | Who acts: roles, not people |
 | `entities` | Each record that moves: `states`, `initial`, `final` |
-| `events` | `actor` (one or a list), `entity`, `from`, `to` (or `params` plus `to_by` when a choice decides the target; one param decides, and every value of it needs a target), `creates` when the event makes a new record, `also` for other records the same event moves (`also: {Order: done}`), `requires` for states other records must be in (`requires: {Order: [open]}`; `null` means the record does not exist yet) |
+| `events` | `actor` (one or a list), `entity`, `from`, `to` (or `params` plus `to_by` when a choice decides the target; one param decides, and every value of it needs a target), `creates` when the event makes a new record, `also` for other records the same event moves (`also: {Order: done}`), `twice` (`refused` or `same`) for a step that is repeated at once, `requires` for states other records must be in (`requires: {Order: [open]}`; `null` means the record does not exist yet) |
 | `rules` | `id`, `text`, `ref` (where the owner decided it); optional `when` plus `forbid` for a rule the model can check by itself |
 | `sometimes` | Branches a run must reach at least once, as `Entity:from-event`; a run that does not is red |
 | `chains` | The usual paths, as lists of event names; random stories follow them half the time |
@@ -19,6 +19,9 @@ description: Write or update the world.yaml for journey-explorer. Use when start
 | `views` | Lists and screens per actor, opened after every step: `{Accounts: [open_orders]}`. The adapter opens them in `look(actor, view)` and raises when one breaks |
 | `carry` | How many journeys a random story plays on the same data (default 1). The adapter needs `next_journey()`, which points `observe()` at new records and keeps the old ones |
 | `wrong_actor` | `true`: before each step somebody who may not do it tries it. Switch it on when the system has roles |
+| `wrong_moment` | `true`: every step is tried when the model does not allow it. Ask the owner about each finding: a missing guard, or a missing step in the model? |
+| `together` | `true`, a list of events, or `{events: [...], tries: 20}`: two at the same moment. `act` is then called from two threads |
+| `step_limit` | Seconds for one step, so that a hanging one is a finding |
 | `run` | `adapter` (`module:Class`), `test_path`, optional `command` and `base_class` |
 
 A single value needs no brackets (`from: new`). An unquoted date such as `2024-01-31` reaches the adapter as text.
@@ -26,6 +29,10 @@ A single value needs no brackets (`from: new`). An unquoted date such as `2024-0
 The model holds one record of each kind: a second order replaces the first.
 
 ## How
+
+Is there a log or a status history of real cases? Start with `journey-explorer draft events.csv --out world.yaml`. It shows what was seen, not what is allowed: every state, step and actor still needs the owner's word. Later, `journey-explorer check-log world.yaml events.csv` compares.
+
+Write the rules from what the owner or the specification says *before* you read the code. Rules taken from the code repeat its faults.
 
 1. Ask the owner how the process works, in their words: who starts it, every way it can end, what must never happen. Ask through the question dialog, a few questions per round.
 2. Read the code's states and guards to fill gaps. Where code and owner disagree, add a `differs` entry; do not pick a side.

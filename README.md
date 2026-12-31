@@ -30,6 +30,12 @@ It ships as a Python CLI and a [Claude Code](https://claude.com/claude-code) plu
 | The spec says one thing and the code does another. Who decides? | `differs` in `world.yaml`, then `next` |
 | What should the agent test or fix next? | `next` |
 | Can somebody do what they may not do? | `wrong_actor: true`, then `run` |
+| Can an unpaid order be shipped? | `wrong_moment: true`, then `run` |
+| What happens on a double click, or when two people act at the same moment? | `twice` and `together`, then `run` |
+| Would my checks notice a fault at all? | `break` |
+| Do our real customers follow the model? | `check-log` with a CSV |
+| I have a log and no model | `draft` |
+| How do I keep this failure as a test? | `keep` |
 | Does a list break because of an earlier customer? | `views` and `carry`, then `run` |
 | Which of 2,000 versions of my ad break, and why? | `vary --pick pairs`, then `--pick all` |
 | Which versions fit my brief best? | `vary --pick nearest` or `--pick best` |
@@ -63,7 +69,7 @@ The plugin adds seven skills: `journey-explorer` (the loop), `model`, `tree`, `r
 
 ## Try it on the toy shop
 
-`examples/toyshop` is a tiny shop: a lead is won or lost, a won lead becomes an order, and the order is paid (in part or in full), shipped and delivered, or cancelled. Four bugs can be switched on with `SHOP_BUGS`.
+`examples/toyshop` is a tiny shop: a lead is won or lost, a won lead becomes an order, and the order is paid (in part or in full), shipped and delivered, or cancelled. Eight bugs can be switched on with `SHOP_BUGS`.
 
 ```bash
 git clone https://github.com/Kshitijm7/journey-explorer && cd journey-explorer
@@ -93,7 +99,7 @@ $ journey-explorer generate $W
 $ journey-explorer run $W --seed 1
 AssertionError: must happen but never did: Order:shipped-deliver
 seed 1 (repeat with --seed 1)
-Stories: 59 (7 planned), attempts to shorten a failure included.
+Stories: 65 (7 planned), attempts to shorten a failure included.
 11 branches exist: 10 played (90%), 0 drifted, 0 always refused, 1 switched off, 0 never tried.
 ```
 
@@ -104,7 +110,7 @@ $ export TOYSHOP_COURIER=on
 $ journey-explorer run $W --seed 1
 1 passed, 1 skipped
 seed 1 (repeat with --seed 1)
-Stories: 57 (7 planned), attempts to shorten a failure included.
+Stories: 62 (7 planned), attempts to shorten a failure included.
 11 branches exist: 11 played (100%), 0 drifted, 0 always refused, 0 switched off, 0 never tried.
 ```
 
@@ -130,7 +136,7 @@ $ journey-explorer next $W
 
 Without `--seed`, every run plays other random stories and prints the seed that repeats them.
 
-The other two bugs need a closer look, which you switch on in `world.yaml`: `SHOP_BUGS=old_orders` with `views` and `carry`, `SHOP_BUGS=roles` with `wrong_actor`.
+The other six bugs need a closer look, which you switch on in `world.yaml`. The lines are there as comments. With all of them on, all eight bugs are found; without them, two.
 
 And vary the shop's ad:
 
@@ -187,6 +193,10 @@ run:
 | `views` | Lists and screens each actor opens after every step, as in `{Accounts: [open_orders]}`. One that raises is a finding |
 | `carry` | How many journeys a random story plays on the same data. Default 1 |
 | `wrong_actor` | `true`: before each step, somebody who may not do it tries it, and must be refused |
+| `wrong_moment` | `true`: every step is tried once when the model does not allow it, for each state of its record, and must be refused |
+| `twice` (at an event) | `refused`: the same step at once again must be refused. `same`: it may be accepted, but must change nothing |
+| `together` | `true` or a list of events: every two of them are done at the same moment, 20 times on fresh data. Right is what one order or the other allows. `{events: [...], tries: 50}` for more |
+| `step_limit` | Seconds for one step. A step that hangs is a finding with its story |
 | `run` | Your adapter, where to write the test, and optionally the command and test base class |
 
 ## The adapter
@@ -199,7 +209,7 @@ class Adapter:
     def initial(self): ...               # fresh system state
     def enabled(self, event): ...        # False to switch an event off
     def act(self, event, actor, params, pick):
-        ...                              # return "done", "refused" or ("refused", "why"); anything else fails the run
+        ...                              # return "done", "refused" or ("refused", "why"); "unknown" if the answer got lost
     def observe(self): ...               # {"Order": "paid", ...}
     def check(self, rule_id): ...        # rows that break the rule, [] if none
     def rules(self): ...                 # optional: the rule ids check() knows, so `check` can warn about the rest
@@ -226,8 +236,8 @@ class Adapter:
 - It does not play every order of steps. Even a small flow has billions. It reaches every *branch* it can and counts what it did not reach.
 - A branch is one record's state, an event and a choice. The states of the other records at that moment are not part of it, so 100% of branches is not every step in every situation.
 - The model holds **one record of each kind**. A second order replaces the first, so nothing about two orders side by side is tested.
-- People act one after another. Two at the same moment are not tested.
-- Unless you switch on `carry` and `wrong_actor`, every story starts on fresh data and each event is tried only by its own actors.
+- Two people at the same moment are only tested with `together`, and only for two single steps. "Not seen to break" is not a proof.
+- Unless you switch them on, a story starts on fresh data, each event is tried only by its own actors, and only when the model allows it.
 - A rule is only checked if the model (`when` plus `forbid`) or your adapter checks it.
 
 The ideas come from existing tools: Hypothesis stateful testing, GraphWalker's edge coverage, and Antithesis's "sometimes" assertions. See [docs/prior-art.md](docs/prior-art.md) for what each one does and why this is a separate tool.

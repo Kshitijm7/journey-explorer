@@ -18,7 +18,7 @@ The loop, one skill per step. Run them in order the first time.
 
 Install the CLI once: `pip install git+https://github.com/Kshitijm7/journey-explorer`.
 
-After a green run, look harder: `views`, `carry` and `wrong_actor` in `world.yaml` (skill `model`).
+After a green run, look harder: `views`, `carry`, `wrong_actor`, `wrong_moment`, `twice`, `together` and `step_limit` in `world.yaml` (skill `model`). Then `journey-explorer break world.yaml` shows which faults your checks would miss.
 
 If things are chosen together instead of happening one after another (versions of a video, a page, a prompt, settings), use the skill `vary`. The whole tool is explained in `docs/guide.md`.
 

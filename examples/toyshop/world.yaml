@@ -44,10 +44,14 @@ differs:
     model: no
     code: not checked
 
-# Three ways to look harder. Take the # away and generate again.
+# Ways to look harder. Take the # away and generate again. SHOP_BUGS switches on a bug for each, see shop.py.
 # views: {Accounts: [open_orders]}   # open this list after every step; finds SHOP_BUGS=old_orders, together with carry
 # carry: 2                           # a random story plays two journeys on the same data
 # wrong_actor: true                  # somebody who may not do it tries it; finds SHOP_BUGS=roles
+# wrong_moment: true                 # every step is tried when the model does not allow it; finds SHOP_BUGS=early_ship
+# together: [pay, cancel]            # two of these at the same moment, 20 times; finds SHOP_BUGS=race
+# step_limit: 5                      # seconds for one step; finds SHOP_BUGS=hang
+# and at an event, twice: refused or twice: same finds SHOP_BUGS=refund_twice
 
 run:
   adapter: examples.toyshop.adapter:ShopAdapter

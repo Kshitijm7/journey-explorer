@@ -1,5 +1,34 @@
 # Release notes
 
+## 0.5.0
+
+Run `journey-explorer generate` again: most changes are in the generated test. On the toy shop, 0.4.0 finds 4 of the 8 bugs that can be switched on; with all switches on, this version finds all 8.
+
+New for journeys, off until you ask for them in `world.yaml`:
+
+- `wrong_moment: true` tries every step when the model does not allow it, such as shipping an unpaid order.
+- `together` does two steps at the same moment, several times. Right is what one order or the other allows.
+- `twice: refused` or `twice: same` at an event does the step again at once.
+- `step_limit` makes a hanging step a finding. `act` may return `"unknown"` when the answer got lost.
+
+New commands:
+
+- `break` plants faults on purpose and shows which checks notice.
+- `keep` writes the failures of the last run as readable tests.
+- `check-log` steps real events from a CSV through the model. `draft` draws a first model from them.
+
+Better:
+
+- `vary --jobs` runs commands at the same time, `--resume` goes on after an interruption, `run.uses` names the files that decide a result. A new run keeps the last log as `.old`.
+- `vary --confirm` settles what causes the failures with a few more tries.
+- `pairs` counts an order by what comes before what: a 5-item order with three small options needs about 20 tries instead of 360.
+- `best` takes the first improvement and jumps away when it is stuck. Before, it did worse than random with 20 tries when it started far from a good version.
+- `ideas` can ask for angles first, and for what is not taken yet. The draw is even now; before, it pulled back to the usual answers.
+- Random stories differ more from each other: half of them leave some choices out, and Hypothesis no longer repeats the story with the most branches.
+- `butterfly` starts the generated test once, not once per flip.
+
+The same seed plays other stories than in 0.4.0.
+
 ## 0.4.0
 
 Released together with 0.2.0 and 0.3.0. **Coming from 0.1.0, read the first lines of 0.2.0: a green run can turn red.**

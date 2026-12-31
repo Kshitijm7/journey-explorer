@@ -62,7 +62,7 @@ def read_log(path, world: World | None = None) -> tuple[list[Step], list[str]]:
 			continue
 		try:
 			item = json.loads(line)
-			if "finding" in item or "butterfly" in item or "begin" in item:
+			if {"finding", "butterfly", "begin", "planted"} & set(item):
 				continue
 			if world and not _mine(item, world):
 				others.append(str(item["world"]))
@@ -98,15 +98,19 @@ def records(path, key: str, world: World) -> list[dict]:
 	return found
 
 
-def read_findings(path, world: World) -> list[str]:
-	"""What the last run found, one per distinct problem, each with its shortest story."""
+def shortest_findings(path, world: World) -> list[dict]:
+	"""What the last run found, one per distinct problem, each with its shortest story and that story's number."""
 	shortest = {}
 	for item in records(path, "finding", world):
 		text = item["finding"]
 		problem = text.split("\n", 1)[0]
-		if problem not in shortest or text.count(" -> ") < shortest[problem].count(" -> "):
-			shortest[problem] = text
+		if problem not in shortest or text.count(" -> ") < shortest[problem]["finding"].count(" -> "):
+			shortest[problem] = item
 	return list(shortest.values())
+
+
+def read_findings(path, world: World) -> list[str]:
+	return [item["finding"] for item in shortest_findings(path, world)]
 
 
 def unfinished(path, world: World) -> dict | None:

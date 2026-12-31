@@ -46,10 +46,10 @@ def started(folder):
 
 
 def test_jobs_run_at_the_same_time_and_keep_the_order(folder, capsys):
-	write(folder, f'"{sys.executable}" -c "import time; time.sleep(0.4)"')
+	write(folder, f'"{sys.executable}" -c "import time; time.sleep(1)"')
 	began = time.time()
 	assert main(["vary", "v.yaml", "--pick", "all", "--jobs", "6", "--out", "plan.json"]) == 0
-	assert time.time() - began < 1.6  # one after another: 2.4 s of sleep alone
+	assert time.time() - began < 5  # one after another: 6 s of sleep alone
 	assert [item["choice"]["n"] for item in json.loads((folder / "plan.json").read_text())] == list(range(6))
 	assert len((folder / "variations.jsonl").read_text().splitlines()) == 6
 

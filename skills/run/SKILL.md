@@ -24,8 +24,12 @@ Each finding is one of:
 | `must happen but never did` | No story reached a `sometimes` branch. See `coverage` for why: refused, switched off or never tried. |
 | `view X of Y crashed` | A list or screen broke. With `(next journey)` in the story, data of an earlier journey is needed for it. |
 | `X did Y, which only Z may do` | A missing permission check. The story ends there, because the data has changed. |
+| `X was done at the wrong moment` | The model does not allow X in that state. A missing guard in the system, or a missing step in the model. Ask. |
+| `X again ...` | The same step twice did not do what `twice` asks. |
+| `X and Y at the same moment: wrong 7 of 20 times` | A race. Neither order of the two explains the result. |
+| `X was not done after N seconds` | The step hangs. |
 | `stuck after every actor worked their queue` | Work nobody can clear. |
 
-In the random round, half the steps pick only among events named in `chains`, so stories reach deep states instead of ending early. A step the system refuses is not tried again in the same state within one story, so refusals do not use up the story.
+In the random round, half the stories leave some choices out, so that rare mixes of the others appear, and half the steps pick only among events named in `chains`, so stories reach deep states instead of ending early. A step the system refuses is not tried again in the same state within one story, so refusals do not use up the story.
 
-Keep each shrunk story as a named regression test in the project.
+Keep each failure: `journey-explorer keep world.yaml` writes it as a readable test. Then ask whether the checks would notice other faults: `journey-explorer break world.yaml --jobs 4`.
