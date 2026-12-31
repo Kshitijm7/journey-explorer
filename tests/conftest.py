@@ -21,12 +21,13 @@ def world():
 def run_shop(tmp_path, world):
 	"""Generate the toy shop test, run it with the given bugs, return (exit code, output, log path)."""
 
-	def go(bugs="", mode="guard", examples=60, adapter=None, courier="", seed=None, planned="on"):
+	def go(bugs="", mode="guard", examples=60, adapter=None, courier="", seed=None, planned="on", again=False, **more):
 		test = ROOT / "examples" / "toyshop" / f"test_gen_{os.getpid()}.py"
 		codegen.generate(world, test, adapter=adapter, mode=mode, max_examples=examples, steps=12)
 		log = tmp_path / "journeys.jsonl"
-		env = {**os.environ, "SHOP_BUGS": bugs, "TOYSHOP_COURIER": courier, "JOURNEY_LOG": str(log), "JOURNEY_PLANNED": planned}
-		log.unlink(missing_ok=True)
+		env = {**os.environ, "SHOP_BUGS": bugs, "TOYSHOP_COURIER": courier, "JOURNEY_LOG": str(log), "JOURNEY_PLANNED": planned, **more}
+		if not again:
+			log.unlink(missing_ok=True)
 		if seed is not None:
 			env["JOURNEY_SEED"] = str(seed)
 		try:

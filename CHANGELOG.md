@@ -1,5 +1,40 @@
 # Release notes
 
+## 0.5.1
+
+For systems where one story takes long, and against results that look green or red without a reason. Existing `world.yaml` files and adapters work unchanged. Run `journey-explorer generate` again: most changes are in the generated test.
+
+Runs that take long:
+
+- Each finding is written to the log at the moment it breaks. Before, a run that was cut off lost all of them.
+- A run that was cut off says so in `run`, `coverage` and `next`, and is never green.
+- Wrong moments are looked up in the model first. The tool only walks to situations where a try is still open. On an invented model with 256 situations that is 13 walks instead of more than 250.
+- `run --part planned|moments|together|random` plays single parts, each with a log of its own. `coverage`, `next` and `keep` read those logs together. For a test that is started directly: `JOURNEY_PART`.
+- `run --minutes N` stops between two stories, says what was not played, and is not green.
+- `run --resume` goes on with a run that was cut off or stopped. Before, the switch was accepted and ignored.
+- Before the start, the number of stories in each part; during the run, one line for each story, also when pytest captures the output. `JOURNEY_PROGRESS=off` is silent.
+- The log holds the seconds of each step. The report shows the five slowest, and the forecast uses them.
+
+Neither green nor red without a reason:
+
+- `act` may answer `("skipped", "why")` when a try makes no sense. It is counted as not tested, never as a refusal.
+- `together`: the adapter may give each person a session of their own with `session(actor)`. `examples/toyshop/db_adapter.py` shows it with SQLite. When both share one, the run warns.
+- `action` at events that share one button: the other event is not tried where the button does something allowed.
+- `wrong_moment: same` at an event: an answer that changes nothing is fine, as in "already done".
+- `system: [Clock]`: an actor that is no person does only its own events. People try those events only if the adapter's `offers(event, actor)` says so.
+- Branches behind a step that drifted or was refused are "not reached, because ...", apart from "never tried".
+
+Smaller:
+
+- `when` and `forbid` of a rule take a list of states.
+- `also: {Order: {open: overdue}}` moves a record only from certain states.
+- `walk_on: N` adds N random steps after each planned way.
+- `coverage` names the actors who may do a step and never did.
+- `tree` and `next` print the same dead end once, with the number of situations.
+- `simulate` shows how far it is, and no longer plays two at once against the model, which took nearly all of its time and could not find anything.
+- `check` reads the rule names from the adapter's text when the adapter cannot be loaded.
+- The generated test passes ruff's B rules.
+
 ## 0.5.0
 
 Run `journey-explorer generate` again: most changes are in the generated test. On the toy shop, 0.4.0 finds 4 of the 8 bugs that can be switched on; with all switches on, this version finds all 8.

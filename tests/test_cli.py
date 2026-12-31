@@ -176,3 +176,25 @@ def test_carry_needs_an_adapter_that_can_start_the_next_journey(tmp_path, capsys
 	out = capsys.readouterr().out
 	assert "carry: 2 needs an adapter with next_journey()" in out
 	assert "warning: views are listed, but the adapter has no look()" in out
+
+
+def test_same_dead_end_is_printed_once(tmp_path, capsys):
+	entities = {f"R{n}": {"states": ["a", "b"], "initial": "a", "final": ["a", "b"]} for n in range(3)}
+	entities["Order"] = {"states": ["open", "stuck", "done"], "initial": "open", "final": ["done"]}
+	events = {f"go{n}": {"actor": "A", "entity": f"R{n}", "from": "a", "to": "b"} for n in range(3)}
+	events |= {"lose": {"actor": "A", "entity": "Order", "from": "open", "to": "stuck"}, "end": {"actor": "A", "entity": "Order", "from": "open", "to": "done"}}
+	path = tmp_path / "world.yaml"
+	path.write_text(json.dumps({"actors": ["A"], "entities": entities, "events": events}), encoding="utf-8")
+	main(["tree", str(path)])
+	out = capsys.readouterr().out
+	assert out.count("dead end") == 1 and "dead end: Order:stuck in 8 situations\n  shortest path: lose\n" in out
+	main(["next", str(path), "--log", str(tmp_path / "none")])
+	assert capsys.readouterr().out.count("dead end") <= 1
+
+
+def test_rules_are_read_from_the_text_when_the_adapter_cannot_be_loaded(tmp_path, capsys, monkeypatch):
+	(tmp_path / "far_adapter.py").write_text(
+		"import not_installed_here\n\nclass Far:\n\tdef rules(self):\n\t\treturn ['R1']\n", encoding="utf-8")
+	monkeypatch.chdir(tmp_path)
+	out = check_with(tmp_path, capsys, "far_adapter:Far")
+	assert "warning: nobody checks rule R2" in out and "read from its text" in out and "not verified" not in out

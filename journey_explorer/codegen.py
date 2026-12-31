@@ -26,12 +26,15 @@ def model_dict(world: World) -> dict:
 				"creates": e.creates,
 				"also": e.also,
 				"twice": e.twice,
+				"action": e.action,
+				"wrong_moment": e.wrong_moment,
 				"requires": {k: as_list(v) for k, v in e.requires.items()},
 				"choices": choices(e),
 			}
 			for name, e in world.events.items()
 		},
 		"actors": world.actors,
+		"system": world.system,
 		"views": world.views,
 		"wrong_actor": world.wrong_actor,
 		"wrong_moment": world.wrong_moment,
@@ -40,11 +43,15 @@ def model_dict(world: World) -> dict:
 		"sometimes": [str(want) for want in world.sometimes],
 		"rules": [rule.id for rule in world.rules],
 		"state_rules": [
-			{"id": rule.id, "when": rule.when, "forbid": rule.forbid}
+			{"id": rule.id, "when": _lists(rule.when), "forbid": _lists(rule.forbid)}
 			for rule in world.rules
 			if rule.when and rule.forbid
 		],
 	}
+
+
+def _lists(part: dict) -> dict:
+	return {name: as_list(wanted) for name, wanted in part.items()}
 
 
 def generate(
@@ -71,6 +78,7 @@ def generate(
 		("__STEPS__", str(int(steps))),
 		("__LIMIT__", repr(world.step_limit)),
 		("__TRIES__", str(int(world.together_tries))),
+		("__WALK_ON__", str(int(world.walk_on))),
 		("__CARRY__", str(int(world.carry))),
 		("__BASE__", repr(base_class or world.run.get("base_class") or "unittest:TestCase")),
 	):

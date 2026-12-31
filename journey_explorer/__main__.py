@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import importlib
 import json
 import os
@@ -26,7 +27,7 @@ def main(argv: list[str] | None = None) -> int:
 	parser.add_argument("--depth", type=int, default=8, help="tree: count paths up to this many steps (default 8)")
 	parser.add_argument("--max-states", type=int, default=tree.MAX_STATES, help="stop walking the model after this many situations")
 	parser.add_argument("--out", help="output file (generate: test file; tree: .json or .mmd)")
-	parser.add_argument("--log", help="journey log (default journeys.jsonl; vary: variations.jsonl)")
+	parser.add_argument("--log", help="journey log (default journeys.jsonl; vary: variations.jsonl). Logs of single parts, as in journeys.random.jsonl, are read together")
 	parser.add_argument("--mode", default="guard", choices=["guard", "explore"])
 	parser.add_argument("--examples", type=int, help="stories per run (default: generate 50, simulate 200)")
 	parser.add_argument("--steps", type=int, default=12, help="steps per story")
@@ -37,7 +38,9 @@ def main(argv: list[str] | None = None) -> int:
 	parser.add_argument("--only", action="append", default=[], metavar="OPTION=VALUE[,VALUE]", help="vary: narrow an option")
 	parser.add_argument("--ideas", action="append", default=[], help="vary: JSON file with a language model's answers; give it again for more files")
 	parser.add_argument("--jobs", type=int, default=1, help="vary, break: how many to run at the same time (default 1)")
-	parser.add_argument("--resume", action="store_true", help="vary: take over what passed in the last run, try the rest")
+	parser.add_argument("--resume", action="store_true", help="vary: take over what passed in the last run, try the rest; run: go on with a run that was cut off or stopped")
+	parser.add_argument("--part", action="append", choices=coverage.PARTS, help="run: play only this part, with a log of its own; may be given again")
+	parser.add_argument("--minutes", type=float, help="run: stop between two stories after so many minutes; such a run is not green")
 	parser.add_argument("--confirm", type=int, nargs="?", const=20, metavar="N", help="vary: settle what causes the failures with up to N more tries (default 20)")
 	parser.add_argument("--angles", nargs="?", const="", metavar="FILE", help="ideas: ask for angles first; with the answer as FILE, ask for one idea per angle")
 	parser.add_argument("--after", metavar="LOG", help="ideas: tell the model what is taken and what failed in this log of vary")
@@ -85,8 +88,9 @@ def main(argv: list[str] | None = None) -> int:
 		data = tree.to_json(walked)
 		print(f"paths up to depth {args.depth}: {data['paths']}")
 		print(f"branches: {len(data['edges'])}")
-		for state, stuck, path in zip(walked.dead_ends, walked.stuck, walked.dead_end_paths):
-			print(f"dead end: {', '.join(stuck)} in {state}\n  shortest path: {' -> '.join(path) or '(start)'}")
+		for stuck, count, state, path in tree.dead_ends(walked):
+			where = f"{count} situations" if count > 1 else state
+			print(f"dead end: {stuck} in {where}\n  shortest path: {' -> '.join(path) or '(start)'}")
 		if not walked.complete:
 			print(f"stopped after {walked.situations} situations; raise --max-states to go on")
 		for label in ("unreachable", "unused_events", "not_checked", "events_not_checked"):
@@ -119,21 +123,7 @@ def main(argv: list[str] | None = None) -> int:
 		return 0
 
 	if args.command == "run":
-		Path(args.log).unlink(missing_ok=True)
-		wanted = {"JOURNEY_LOG": str(Path(args.log).resolve()), "JOURNEY_SEED": str(seed), "JOURNEY_PLANNED": planned}
-		done = subprocess.run(command, env={**os.environ, **wanted})
-		print(f"seed {seed} (repeat with --seed {seed})")
-		hung = coverage.unfinished(args.log, world) if Path(args.log).exists() else None
-		if hung:
-			text = f"{hung['begin']} was not done after {world.step_limit} seconds\nstory: " + " -> ".join(hung["trail"])
-			coverage.log_finding(args.log, world, hung["story"], text)
-			print(f"{text}\nthe step could not be interrupted here, so the run ended with it")
-		if Path(args.log).exists():
-			walked = tree.walk(world, args.depth, max_states=args.max_states)
-			print(coverage.summary(coverage.report(world, coverage.read_log(args.log, world)[0], walked), walked))
-		else:
-			print(f"no log at {args.log}: no step was played")
-		return done.returncode
+		return _run(args, world, seed, planned, command)
 
 	if args.command == "check-log":
 		return _check_log(args, world)
@@ -142,15 +132,18 @@ def main(argv: list[str] | None = None) -> int:
 		return _break(args, world, seed, command if world.run.get("command") else None)
 
 	if args.command == "keep":
-		if not Path(args.log).exists():
+		if not _logs(args.log):
 			print(f"no log at {args.log}; run first")
 			return 1
 		path = args.out or world.run.get("kept_path") or str(Path(test_path).with_name("test_kept.py"))
-		names, notes = keep.keep(world, args.log, path)
+		names, notes = keep.keep(world, _logs(args.log), path)
 		print("\n".join([*(f"kept {name} in {path}" for name in names), *notes]) or "the last run found nothing to keep")
 		return 0
 
-	steps, skipped = coverage.read_log(args.log, world) if Path(args.log).exists() else ([], [f"no log at {args.log}"])
+	paths = _logs(args.log)
+	steps, skipped = coverage.read_log(paths, world) if paths else ([], [f"no log at {args.log}"])
+	if len(paths) > 1:
+		print("read together: " + ", ".join(path.name for path in paths))
 	for warning in skipped:
 		print(f"warning: {warning}")
 	if args.command == "butterfly":
@@ -165,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
 			print(f"no story {number} in the log")
 			return 1
 		found = butterfly.check(world, story, command, limit=args.limit)
-		coverage.log_mismatches(args.log, world, number, found)
+		coverage.log_mismatches(paths[0], world, number, found)
 		total = len(butterfly.flips(world, story))
 		left = max(total - args.limit, 0)
 		if found:
@@ -180,15 +173,87 @@ def main(argv: list[str] | None = None) -> int:
 
 	walked = tree.walk(world, args.depth, max_states=args.max_states)
 	cov = coverage.report(world, steps, walked)
+	ended = coverage.how_it_ended(paths, world)
 	if args.command == "coverage":
+		for text in ended:
+			print(f"{text}. What follows is not the whole run; --resume goes on.")
 		print(coverage.to_markdown(world, cov, walked))
+		missing = coverage.parts_left(paths, world)
+		if missing:
+			print("Parts not played: " + ", ".join(missing))
 		return 0
 
-	failures, mismatches = [], []
-	if Path(args.log).exists():
-		failures, mismatches = coverage.read_findings(args.log, world), coverage.read_mismatches(args.log, world)
+	failures, mismatches = coverage.read_findings(paths, world), coverage.read_mismatches(paths, world)
 	print(next_items.to_markdown(next_items.rank(world, walked, cov, failures, mismatches)))
+	for text in ended:
+		print(f"{text}. This list is not from a whole run; `run --resume` goes on.")
 	return 0
+
+
+def _part_log(log, parts: list[str]) -> Path:
+	"""journeys.jsonl holds a whole run, journeys.random.jsonl only that part."""
+	path = Path(log)
+	return path.with_name(f"{path.stem}.{'+'.join(part for part in coverage.PARTS if part in parts)}{path.suffix}") if parts else path
+
+
+def _logs(log) -> list[Path]:
+	"""The logs of single parts if there are any, because a whole run removes them; else the log itself."""
+	path = Path(log)
+	parts = [
+		each for each in sorted(path.parent.glob(f"{path.stem}.*{path.suffix}"))
+		if set(each.name[len(path.stem) + 1 : len(each.name) - len(path.suffix)].split("+")) <= set(coverage.PARTS)
+	]
+	return parts or ([path] if path.exists() else [])
+
+
+def _run(args, world, seed: int, planned: str, command: list[str]) -> int:
+	parts = args.part or [part.strip() for part in (os.environ.get("JOURNEY_PART") or "").split(",") if part.strip()]
+	log, before = _part_log(args.log, parts), _logs(args.log)
+	runs = coverage.records(log, "run", world) if args.resume and log.exists() else []
+	if args.resume:
+		begun = [run for run in runs if run["run"] == "begin"]
+		if not begun:
+			print(f"nothing to go on with: {log} holds no run of this version")
+			return 1
+		if not coverage.how_it_ended(log, world):
+			print("nothing to go on with: the last run was played to its end")
+			_tell_run(args, world, log)
+			return 1 if runs[-1]["red"] else 0
+		seed = begun[-1]["seed"]
+	times = coverage.times(coverage.read_log(before, world)[0], before, world) if before else {}
+	if not args.resume:
+		for old in [log] if parts else [log, *before]:
+			old.unlink(missing_ok=True)
+	wanted = {
+		"JOURNEY_LOG": str(log.resolve()), "JOURNEY_SEED": str(seed), "JOURNEY_PLANNED": planned, "JOURNEY_PART": ",".join(parts),
+		"JOURNEY_RESUME": "1" if args.resume else "", "JOURNEY_TIMES": json.dumps(times),
+	}
+	if args.minutes is not None:
+		wanted["JOURNEY_MINUTES"] = str(args.minutes)
+	try:
+		code = subprocess.run(command, env={**os.environ, **wanted}).returncode
+	except KeyboardInterrupt:
+		code = 130
+	print(f"seed {seed} (repeat with --seed {seed})")
+	if not log.exists():
+		print(f"no log at {log}: no step was played")
+		return code
+	hung = coverage.unfinished(log, world)
+	if hung:
+		text = f"{hung['begin']} was not done after {world.step_limit} seconds\nstory: " + " -> ".join(hung["trail"])
+		coverage.log_finding(log, world, hung["story"], text)
+		print(f"{text}\nthe step could not be interrupted here, so the run ended with it")
+	_tell_run(args, world, log)
+	ended = coverage.how_it_ended(log, world)
+	for text in ended:
+		print(f"{text}. This run is not complete; --resume goes on.")
+	return code or (1 if ended else 0)
+
+
+def _tell_run(args, world, log) -> None:
+	walked = tree.walk(world, args.depth, max_states=args.max_states)
+	cov = coverage.report(world, coverage.read_log(log, world)[0], walked)
+	print("\n".join([coverage.summary(cov, walked), *coverage.not_tested(cov), *coverage.slow_steps(cov)]))
 
 
 def _columns(args) -> dict[str, str]:
@@ -222,8 +287,8 @@ def _check_log(args, world) -> int:
 		print(f"cannot read {args.events}: {error}")
 		return 1
 	walked, played = tree.walk(world, args.depth, max_states=args.max_states), None
-	if Path(args.log).exists():
-		played = coverage.report(world, coverage.read_log(args.log, world)[0], walked).reached
+	if _logs(args.log):
+		played = coverage.report(world, coverage.read_log(_logs(args.log), world)[0], walked).reached
 	print(logs.to_text(world, found, walked.edges, played))
 	return 1 if found.mismatches else 0
 
@@ -237,6 +302,24 @@ def _break(args, world, seed, command) -> int:
 			return 1
 	print(doubt.to_text(world, results))
 	return 0 if all(result.noticed or result.stopped for result in results) else 1
+
+
+def _rules_in_text(name: str) -> set[str] | None:
+	"""The ids that rules() of this class returns, when they simply stand there. Nothing is imported."""
+	module, _, cls = name.partition(":")
+	for root in ["", *sys.path]:
+		for file in (Path(root, *module.split(".")).with_suffix(".py"), Path(root, *module.split("."), "__init__.py")):
+			if not file.is_file():
+				continue
+			try:
+				classes = [node for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))) if isinstance(node, ast.ClassDef)]
+				body = next(node.body for node in classes if node.name == cls)
+				rules = next(node for node in body if isinstance(node, ast.FunctionDef) and node.name == "rules")
+				answer = next(node.value for node in ast.walk(rules) if isinstance(node, ast.Return))
+				return {str(rule) for rule in ast.literal_eval(answer)}
+			except (SyntaxError, StopIteration, ValueError, TypeError):
+				return None
+	return None
 
 
 def _ask_adapter(world) -> tuple[list[str], list[str]]:
@@ -254,12 +337,15 @@ def _ask_adapter(world) -> tuple[list[str], list[str]]:
 			rules = getattr(adapter, "rules", None)
 			checked = {str(rule) for rule in rules()} if rules else None
 	except Exception as error:
-		return [], [f"rules not verified: cannot load {name} ({type(error).__name__}: {error})"]
+		cause, listed = f"cannot load {name} ({type(error).__name__}: {error})", _rules_in_text(name)
+		if listed is None:
+			return [], [f"rules not verified: {cause}"]
+		return [], [f"{cause}, so its rules were read from its text", *(f"nobody checks rule {rule}" for rule in left if rule not in listed)]
 	errors, notes = [], []
 	if world.carry > 1 and not getattr(adapter, "next_journey", None):
 		errors.append(f"carry: {world.carry} needs an adapter with next_journey()")
-	if world.together:
-		notes.append("together: act() is called from two threads at once; give each actor their own session")
+	if world.together and not getattr(adapter, "session", None):
+		notes.append("together: both people share one session; give the adapter a session(actor) that opens one for each, see the guide")
 	if world.views and not getattr(adapter, "look", None):
 		notes.append("views are listed, but the adapter has no look()")
 	if left and checked is None:

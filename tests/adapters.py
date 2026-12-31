@@ -1,5 +1,6 @@
 """Toy shop adapters that misbehave in one way each."""
 
+import time
 from collections import Counter
 
 from examples.toyshop.adapter import ShopAdapter
@@ -114,3 +115,51 @@ class CrashesOnPart(ShopAdapter):
 		if params.get("amount") == "part":
 			raise RuntimeError("no change for that")
 		return super().act(event, actor, params, pick)
+
+
+class Slow(ShopAdapter):
+	"""Takes its time, so that a run can be cut off in the middle."""
+
+	def act(self, event, actor, params, pick):
+		time.sleep(0.1)
+		return super().act(event, actor, params, pick)
+
+
+class OnlyParts(ShopAdapter):
+	"""Refuses to take the whole amount at once."""
+
+	def act(self, event, actor, params, pick):
+		if params.get("amount") == "full" and self.shop.order == "placed":
+			return "refused", "in two parts, please"
+		return super().act(event, actor, params, pick)
+
+
+class NoTill(ShopAdapter):
+	"""Knows that paying cannot be tried in this test."""
+
+	def act(self, event, actor, params, pick):
+		return ("skipped", "no till here") if event == "pay" else super().act(event, actor, params, pick)
+
+
+class OneSession(ShopAdapter):
+	"""Says it has sessions, and gives everybody the same one."""
+
+	def session(self, actor):
+		return self
+
+
+class AlreadyDone(ShopAdapter):
+	def act(self, event, actor, params, pick):
+		if event == "cancel" and self.shop.order == "cancelled":
+			return "done"
+		return super().act(event, actor, params, pick)
+
+
+class RefusesToPay(ShopAdapter):
+	def act(self, event, actor, params, pick):
+		return "refused" if event == "pay" else super().act(event, actor, params, pick)
+
+
+class CourierRefusedToPay(ShopAdapter):
+	def act(self, event, actor, params, pick):
+		return "refused" if event == "pay" and actor == "Courier" else super().act(event, actor, params, pick)

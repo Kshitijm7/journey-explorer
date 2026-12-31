@@ -88,7 +88,7 @@ class Adapter:
     def initial(self): ...               # fresh system state
     def enabled(self, event): ...        # False switches an event off
     def act(self, event, actor, params, pick):
-        ...                              # "done", "refused" or ("refused", "why")
+        ...                              # "done", "refused" or ("refused", "why"), ("skipped", "why")
     def observe(self): ...               # {"Order": "paid"}; None for a record that does not exist
     def check(self, rule_id): ...        # rows that break the rule, [] if none
     def rules(self): ...                 # optional: the rule ids check() knows
@@ -122,7 +122,9 @@ journey-explorer next world.yaml
 | played | it worked at least once | nothing |
 | drifted | the system landed somewhere else than the model says | fix the system, or ask the owner whether the model is wrong |
 | always refused | the system said no every time | read the reasons in `coverage` |
+| not tested | the adapter answered `("skipped", "why")` | make the try possible, or live with the gap |
 | switched off | `adapter.enabled` returned False | switch it on, or say why not |
+| not reached | every way leads through a step that drifted or was refused; the report names it | fix that step first |
 | never tried | no story got there | look at what stands in front of it |
 
 A failure comes with a short story, such as `win -> pay{"amount": "full"} -> cancel`. Repeat those steps by hand, fix the cause, and keep the story as a test of its own.
@@ -142,9 +144,50 @@ And at an event, `twice: refused` or `twice: same` does it a second time at once
 
 `views` with `carry` finds the list that breaks only because of an earlier customer. `wrong_actor` finds the missing permission check; `coverage` then prints a table of who could do what. `wrong_moment` finds the step that nobody guards, such as shipping an unpaid order; its question is always "is the model wrong, or the system?". `together` finds the payment that is taken twice. Try them on the toy shop: every switch has its bug in `examples/toyshop/shop.py`.
 
-For `together`, `act` is called from two threads at once. Give each actor their own session and database connection. A test that wraps everything in one database transaction cannot show such a fault. The output says "wrong 7 of 20 times" or "not seen", never "safe".
+The output says "wrong 7 of 20 times" or "not seen", never "safe".
 
-When a system may or may not have done a step, for example after a lost connection, let `act` return `"unknown"`. The story then ends without blaming anybody.
+**Two people need two sessions.** For `together`, give the adapter a `session(actor)`. It is called in the thread of each person and returns an object with its own connection and an `act` like the adapter's. If it has a `close`, that is called at the end, in the same thread.
+
+```python
+def session(self, actor):
+    return Desk(self.file)      # opens a connection of its own; Desk has act() and close()
+```
+
+Three things have to be true, or the check shows nothing:
+
+1. **Committed.** Each step commits. What one connection has not committed, the other cannot see.
+2. **Cleaned up by you.** No rollback removes the data any more, so `teardown` has to.
+3. **Not the same.** When both share one session, the run warns, because then the database sees one person, not two.
+
+`examples/toyshop/db_adapter.py` is a complete example on SQLite. Try it with `SHOP_BUGS=race`.
+
+**What `act` answers.** `"done"` and `"refused"` say what the system did. Two more answers keep the result honest:
+
+- `("skipped", "no till in this test")`: the adapter did not try. The report counts it as not tested. Never answer `"refused"` for that, because it would count as proof that the system refuses.
+- `"unknown"`: the system may or may not have done it, for example after a lost connection. The story then ends without blaming anybody.
+
+**No false alarms.** Four keys say how things are, when a try would blame the system for doing the right thing:
+
+```yaml
+actors: [Salesperson, Accounts, Clock]
+system: [Clock]                          # no person: does only its own events
+entities:
+  Order: {states: [open, overdue, paid, cancelled], initial: open, final: [paid, cancelled]}
+  Day: {states: [today, tomorrow], initial: today, final: [today, tomorrow]}
+events:
+  pay: {actor: Accounts, entity: Order, from: [open, overdue], to: paid}
+  cancel: {actor: Salesperson, entity: Order, from: open, to: cancelled, action: cancel}
+  write_off: {actor: Salesperson, entity: Order, from: overdue, to: cancelled, action: cancel}   # the same button
+  next_day: {actor: Clock, entity: Day, from: today, to: tomorrow, also: {Order: {open: overdue}}}
+  remind: {actor: Salesperson, entity: Order, from: overdue, to: overdue, wrong_moment: same}     # "nothing to remind" is fine
+wrong_actor: true
+wrong_moment: true
+```
+
+- `action`: two events behind one button. Where one of them is allowed for this person, the other is not tried.
+- `wrong_moment: same` at an event: the answer may be friendly, as long as nothing changes.
+- `system`: a clock or a nightly job never tries what people do. People try its events only if the adapter's `offers(event, actor)` returns True.
+- `also` with a state for each state moves only the records it names.
 
 **Would your checks notice?** A rule that cannot fail protects nothing. `journey-explorer break world.yaml --jobs 4` plants one fault at a time between the test and your adapter (a step does nothing, is done twice, is always refused, anybody may do it, any moment is accepted) and tells which check noticed, or that nobody did and what to switch on. Your system is not touched. It cannot prove a rule of your own: for that, break the system by hand once and see the rule fail.
 
@@ -155,6 +198,21 @@ When a system may or may not have done a step, for example after a lost connecti
 No model yet? `journey-explorer draft events.csv --out world.yaml` draws a first one from such a file. It shows what was seen, not what is allowed. The rules still come from the owner.
 
 **Flip one choice.** `journey-explorer butterfly world.yaml` replays a story and changes one choice at a time.
+
+**Runs that take long.** When one story takes a minute, look at the plan first. It is printed before the start, and each story says how far the run is:
+
+```
+to play: planned 7, moments 7, random up to 50 stories, about 40 minutes
+story 1 of about 64: planned, 4 steps, 41.8 s; about 39 minutes left
+```
+
+- **Play parts.** `run world.yaml --part planned`, then `--part moments`, `--part together`, `--part random`. Each writes its own log, such as `journeys.random.jsonl`, and `coverage`, `next` and `keep` read them together. A part is not red because a `sometimes` branch belongs to another one; `coverage` judges that over all of them. A whole `run` removes the logs of the parts.
+- **Set a limit.** `--minutes 30` stops between two stories and says what was not played. Such a run is not green.
+- **Go on.** `run world.yaml --resume` plays what is missing after a limit or an interruption, with the same `--part` if there was one. Findings are written at once, so nothing is lost. In `guard` mode a run ends at its first finding, so there `--resume` only repeats it; use `explore` to go on after a finding.
+- **Find the slow part.** `coverage` shows the five slowest steps. Setup and cleanup count for the story, not for a step.
+- **Go further on each way.** With `walk_on: 3`, each planned walk adds three random steps, because faults often show a little later and the expensive setup is done already.
+
+Without the command line, for example under another test runner, the same works with environment variables: `JOURNEY_LOG`, `JOURNEY_SEED`, `JOURNEY_PART=planned,moments`, `JOURNEY_MINUTES`, `JOURNEY_RESUME=1`, and `JOURNEY_PROGRESS=off` or a number of seconds between two lines.
 
 **In CI**, commit the generated test. It needs only `hypothesis`, and without `JOURNEY_SEED` it always plays the same stories. Run `journey-explorer run` with a new seed every night to look further.
 
@@ -336,6 +394,9 @@ Underneath, random stories come from [Hypothesis](https://hypothesis.readthedocs
 | changes in `world.yaml` do nothing | run `generate` again |
 | `combinations are too many to try without asking` | use `pairs`, or say `--limit` |
 | `everything failed, so the failures cannot be compared with a pass` | the check itself or the command is probably broken; read the first failure |
+| `cut off after ... stories` | the process ended before the run did; `run --resume` goes on |
+| `not played in this part, so not judged here` | a `sometimes` branch belongs to another part; `coverage` judges it over all logs |
+| `both people share one session` | the adapter has no `session(actor)`, or it returns the same object twice |
 | two runs differ | the seed; it is printed at the end |
 | `at the wrong moment ... Is the model wrong, or the system?` | the model is incomplete, or a guard is missing; ask the owner |
 | `the step could not be interrupted here` | on Windows a hanging step ends the whole run; its story is still in the log, and `next` shows it |

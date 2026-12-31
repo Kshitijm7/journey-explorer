@@ -29,8 +29,10 @@ class Event:
 	to_by: dict | None = None
 	params: dict[str, list] = field(default_factory=dict)
 	creates: str | None = None
-	also: dict[str, str] = field(default_factory=dict)
+	also: dict[str, str | dict[str, str]] = field(default_factory=dict)  # a state, or {state before: state after}
 	requires: dict[str, str | list[str]] = field(default_factory=dict)
+	action: str | None = None  # the button; two events may share one
+	wrong_moment: str | None = None  # refused (the default), or same: an answer that changes nothing is fine
 	twice: str | None = None  # what must become of the same step done again at once: refused, or same (nothing changes)
 
 
@@ -55,6 +57,8 @@ class World:
 	run: dict = field(default_factory=dict)
 	views: dict[str, list[str]] = field(default_factory=dict)
 	carry: int = 1
+	system: list[str] = field(default_factory=list)  # actors that are no people, such as a clock
+	walk_on: int = 0  # random steps after a planned way
 	wrong_actor: bool = False
 	wrong_moment: bool = False
 	together: list[str] = field(default_factory=list)  # events that two people may do at the same moment
@@ -106,6 +110,8 @@ def from_dict(d: dict) -> World:
 			also=dict(spec.get("also") or {}),
 			requires={key: as_list(states) for key, states in (spec.get("requires") or {}).items()},
 			twice=spec.get("twice"),
+			action=spec.get("action"),
+			wrong_moment=spec.get("wrong_moment"),
 		)
 	rules = [
 		Rule(
@@ -132,6 +138,8 @@ def from_dict(d: dict) -> World:
 		run=dict(d.get("run") or {}),
 		views={actor: as_list(views or []) for actor, views in (d.get("views") or {}).items()},
 		carry=d.get("carry", 1),
+		system=as_list(d.get("system") or []),
+		walk_on=d.get("walk_on", 0),
 		wrong_actor=bool(d.get("wrong_actor")),
 		wrong_moment=bool(d.get("wrong_moment")),
 		together=list(events) if together is True else as_list(together),
@@ -160,6 +168,8 @@ def problems(world: World) -> list[str]:
 		found += _choice_problems(event)
 		if event.twice not in (None, "refused", "same"):
 			found.append(f"event {event.name}: twice must be refused or same, not {event.twice!r}")
+		if event.wrong_moment not in (None, "refused", "same"):
+			found.append(f"event {event.name}: wrong_moment must be refused or same, not {event.wrong_moment!r}")
 		for name, wanted in event.requires.items():
 			for state in as_list(wanted):
 				if name not in world.entities or (state is not None and state not in world.entities[name].states):
@@ -167,8 +177,10 @@ def problems(world: World) -> list[str]:
 		for name, state in event.also.items():
 			if name not in world.entities:
 				found.append(f"event {event.name}: also names unknown entity {name}")
-			elif state not in world.entities[name].states:
-				found.append(f"event {event.name}: unknown state {state} of {name}")
+				continue
+			for each in [*state, *state.values()] if isinstance(state, dict) else [state]:
+				if each not in world.entities[name].states:
+					found.append(f"event {event.name}: unknown state {each} of {name}")
 		if event.creates and event.creates not in world.entities:
 			found.append(f"event {event.name}: creates unknown entity {event.creates}")
 	for entity in world.entities.values():
@@ -177,10 +189,14 @@ def problems(world: World) -> list[str]:
 				found.append(f"entity {entity.name}: unknown state {state}")
 	for rule in world.rules:
 		for part in (rule.when or {}, rule.forbid or {}):
-			for name, state in part.items():
-				if name not in world.entities or state not in world.entities[name].states:
-					found.append(f"rule {rule.id}: unknown {name}: {state}")
+			for name, wanted in part.items():
+				for state in as_list(wanted):
+					if name not in world.entities or state not in world.entities[name].states:
+						found.append(f"rule {rule.id}: unknown {name}: {state}")
 	found += [f"views: unknown actor {actor}" for actor in world.views if actor not in world.actors]
+	found += [f"system: unknown actor {actor}" for actor in world.system if actor not in world.actors]
+	if type(world.walk_on) is not int or world.walk_on < 0:
+		found.append(f"walk_on: must be a whole number from 0, not {world.walk_on!r}")
 	if type(world.carry) is not int or world.carry < 1:
 		found.append(f"carry: must be a whole number from 1, not {world.carry!r}")
 	found += [f"together: unknown event {name}" for name in world.together if name not in world.events]
@@ -261,10 +277,29 @@ def apply(world: World, state: dict, event_name: str, choice: dict) -> dict:
 	new[event.entity] = target(event, choice)
 	if event.creates:
 		new[event.creates] = world.entities[event.creates].initial
-	for name, state in event.also.items():
+	for name, after in event.also.items():
 		if new.get(name) is not None:
-			new[name] = state
+			new[name] = after.get(new[name], new[name]) if isinstance(after, dict) else after
 	return new
+
+
+def same_button(world: World, name: str, actor: str, allowed: list[tuple[str, dict]]) -> bool:
+	"""Would this actor's try do something else that is allowed here, because two events share one button?"""
+	action = world.events[name].action
+	return action is not None and any(
+		other != name and world.events[other].action == action and actor in world.events[other].actors for other, _ in allowed
+	)
+
+
+def wrong_moments(world: World, state: dict) -> set[tuple[str, str]]:
+	"""(event, state of its record) for the steps that the model does not allow in this situation."""
+	allowed = enabled(world, state)
+	return {
+		(name, state[event.entity])
+		for name, event in world.events.items()
+		if state.get(event.entity) is not None and not same_button(world, name, event.actors[0], allowed)
+		and any((name, choice) not in allowed for choice in choices(event))
+	}
 
 
 def edge_id(entity: str, from_state: str, event: str, choice: dict) -> str:
@@ -278,8 +313,6 @@ def violations(world: World, state: dict) -> list[str]:
 	for rule in world.rules:
 		if not rule.when or not rule.forbid:
 			continue
-		if all(state.get(name) == value for name, value in rule.when.items()) and all(
-			state.get(name) == value for name, value in rule.forbid.items()
-		):
+		if all(state.get(name) in as_list(wanted) for name, wanted in [*rule.when.items(), *rule.forbid.items()]):
 			broken.append(f"{rule.id}: {rule.text}")
 	return broken

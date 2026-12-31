@@ -5,7 +5,7 @@ import re
 import pytest
 import yaml
 
-from journey_explorer import model, tree, variations
+from journey_explorer import model, simulate, tree, variations
 from journey_explorer.__main__ import main
 
 from .conftest import ROOT
@@ -25,6 +25,7 @@ def test_worlds_in_the_guides_are_right(name, block):
 	world = model.from_dict(block)
 	walked = tree.walk(world)
 	assert model.problems(world) == [] and not walked.unreachable and not walked.dead_ends
+	assert name != "guide.md" or not world.wrong_moment or simulate.run(world, max_examples=20, seed=1).failure is None
 
 
 def test_every_option_in_the_guides_exists(capsys):

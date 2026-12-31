@@ -1,6 +1,6 @@
 import datetime
 
-from journey_explorer.model import apply, edge_id, enabled, from_dict, problems, start, warnings
+from journey_explorer.model import apply, edge_id, enabled, from_dict, problems, start, violations, warnings
 
 
 def test_toyshop_loads(world):
@@ -133,3 +133,26 @@ def test_dates_become_text():
 	world = small({"params": {"due": [due]}, "to_by": {"due": {due: "b"}}})
 	assert enabled(world, start(world)) == [("go", {"due": "2024-01-02"})]
 	assert apply(world, start(world), "go", {"due": "2024-01-02"})["X"] == "b"
+
+
+def test_rule_with_several_states():
+	world = small(rules=[{"id": "r", "text": "no", "ref": "x", "when": {"X": ["a", "b"]}, "forbid": {"Y": ["p"]}}])
+	assert problems(world) == [] and violations(world, {"X": "b", "Y": "p"}) == ["r: no"]
+	world = small(rules=[{"id": "r", "ref": "x", "when": {"X": ["a", "zz"]}, "forbid": {"Y": "p"}}])
+	assert problems(world) == ["rule r: unknown X: zz"]
+
+
+def test_also_that_depends_on_the_state():
+	world = from_dict({
+		"actors": ["Clock"],
+		"entities": {
+			"Day": {"states": ["one", "two"], "initial": "one", "final": ["two"]},
+			"Order": {"states": ["open", "late", "paid"], "initial": "open", "final": ["late", "paid"]},
+		},
+		"events": {"next_day": {"actor": "Clock", "entity": "Day", "from": "one", "to": "two", "also": {"Order": {"open": "late"}}}},
+	})
+	assert problems(world) == []
+	assert apply(world, {"Day": "one", "Order": "open"}, "next_day", {}) == {"Day": "two", "Order": "late"}
+	assert apply(world, {"Day": "one", "Order": "paid"}, "next_day", {}) == {"Day": "two", "Order": "paid"}
+	world.events["next_day"].also = {"Order": {"opn": "late", "open": "lte"}}
+	assert problems(world) == ["event next_day: unknown state opn of Order", "event next_day: unknown state lte of Order"]

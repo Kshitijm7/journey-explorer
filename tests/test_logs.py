@@ -98,5 +98,6 @@ def test_cli_draft_does_not_overwrite(csv, tmp_path, capsys):
 def test_own_journeys_can_be_read(run_shop, world):
 	_, _, log = run_shop(courier="on")
 	assert json.loads(log.read_text().splitlines()[0])["story"]
+	assert all(json.loads(line)["story"] for line in log.read_text().splitlines() if line)
 	found = logs.compare(world, logs.read(log))
 	assert found.cases > 10 and found.fitting == found.cases

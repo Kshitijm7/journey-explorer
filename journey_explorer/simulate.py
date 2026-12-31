@@ -59,6 +59,9 @@ class ModelAdapter:
 		pass
 
 
+PROGRESS = "2"  # at least so many seconds between two lines that say how far it is
+
+
 @dataclass
 class SimResult:
 	failure: list[tuple[str, dict]] | None = None
@@ -72,13 +75,15 @@ class SimResult:
 
 def run(world: World, max_examples: int = 200, steps: int = 12, seed: int = 0, planned: bool = True) -> SimResult:
 	ModelAdapter.world = world
+	parts = "random" if not planned else "planned,moments,random"  # two at once would only race against the lock of the model
 	with tempfile.TemporaryDirectory() as folder:
 		test, log = Path(folder) / "simulated_journeys.py", Path(folder) / "journeys.jsonl"
 		log.touch()
 		codegen.generate(
 			world, test, adapter=f"{__name__}:ModelAdapter", max_examples=max_examples, steps=steps, base_class="unittest:TestCase"
 		)
-		with _environment(JOURNEY_LOG=str(log), JOURNEY_SEED=str(seed), JOURNEY_PLANNED="on" if planned else "off", JOURNEY_REPLAY=None):
+		quiet = {f"JOURNEY_{name}": None for name in ("REPLAY", "RESUME", "MINUTES", "TIMES", "PLANNED", "BREAK", "MODE", "EXAMPLES")}
+		with _environment(JOURNEY_LOG=str(log), JOURNEY_SEED=str(seed), JOURNEY_PART=parts, JOURNEY_PROGRESS=PROGRESS, **quiet):
 			spec = importlib.util.spec_from_file_location("simulated_journeys", test)
 			module = importlib.util.module_from_spec(spec)
 			spec.loader.exec_module(module)

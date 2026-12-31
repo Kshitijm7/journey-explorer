@@ -23,7 +23,7 @@ It ships as a Python CLI and a [Claude Code](https://claude.com/claude-code) plu
 1. **Draws the tree** of every choice. It finds states nobody can reach and places where a record gets stuck.
 2. **Plays journeys** on your real code: first a planned walk to every branch, then random stories with [Hypothesis](https://hypothesis.readthedocs.io). A failure comes with a short story that repeats it.
 3. **Looks harder** where you ask it to: the wrong person, the wrong moment, a double click, two people at once, a step that hangs, a screen that breaks because of an earlier customer.
-4. **Counts honestly**: every branch is played, drifted, always refused, switched off or never tried.
+4. **Counts honestly**: every branch is played, drifted, always refused, not tested, switched off, not reached because of a fault, or never tried. A run that was cut off says so.
 5. **Doubts your checks**: it plants faults on purpose and shows which ones nobody would notice.
 6. **Reads real events**: it compares a log with your model, or drafts a first model from it.
 7. **Says what to do next**, and keeps each failure as a readable test.
@@ -52,7 +52,7 @@ It ships as a Python CLI and a [Claude Code](https://claude.com/claude-code) plu
 | `tree` | Every branch, dead ends and unreachable states; `--out tree.mmd` draws a diagram |
 | `simulate` | Plays the journeys against the model itself, without your system |
 | `generate` | Writes the test into your project |
-| `run` | Plays the journeys on your system and prints the count and the seed |
+| `run` | Plays the journeys on your system and prints the count and the seed. `--part`, `--minutes` and `--resume` for runs that take long |
 | `coverage` | What became of every branch, and why |
 | `butterfly` | Replays a story with one choice flipped at a time |
 | `next` | What to fix, test or ask next, most important first |
@@ -74,6 +74,7 @@ It ships as a Python CLI and a [Claude Code](https://claude.com/claude-code) plu
 | What happens on a double click, or when two people act at the same moment? | `twice` and `together`, then `run` |
 | Does a list break because of an earlier customer? | `views` and `carry`, then `run` |
 | We wrote 40 tests. Would they notice a fault? | `break` |
+| One story takes a minute. How do I still get results? | `run --part`, `--minutes` and `--resume` |
 | Do our real customers follow the model? | `check-log` |
 | The spec says one thing and the code does another. Who decides? | `differs` in `world.yaml`, then `next` |
 | Which of 2,000 versions of my ad break, and why? | `vary --pick pairs --confirm` |
@@ -252,8 +253,8 @@ run:
 |---|---|
 | `actors` | Roles that act |
 | `entities` | Records that move, with their states. An entity made by an event (`creates:`) does not exist until that event runs |
-| `events` | Who does what (one actor or a list), from which states, to which state. `params` and `to_by` model a choice that changes the outcome. `also` moves other records the same event changes, as in `also: {Order: delivered}`. `requires` guards on other records, as in `requires: {Order: [open]}` |
-| `rules` | What must always hold. `ref` points to where the owner decided it. `when` plus `forbid` makes a rule the model can check by itself |
+| `events` | Who does what (one actor or a list), from which states, to which state. `params` and `to_by` model a choice that changes the outcome. `also` moves other records the same event changes, as in `also: {Order: delivered}`, or only from certain states, as in `also: {Order: {open: overdue}}`. `requires` guards on other records, as in `requires: {Order: [open]}` |
+| `rules` | What must always hold. `ref` points to where the owner decided it. `when` plus `forbid` makes a rule the model can check by itself; both take a state or a list |
 | `sometimes` | Branches a run must reach at least once, or it fails |
 | `chains` | The usual paths, by event name. Half the random steps follow them, so stories get deep |
 | `differs` | Open questions where the spec and the code disagree |
@@ -261,8 +262,12 @@ run:
 | `carry` | How many journeys a random story plays on the same data. Default 1 |
 | `wrong_actor` | `true`: before each step, somebody who may not do it tries it, and must be refused |
 | `wrong_moment` | `true`: every step is tried once when the model does not allow it, for each state of its record, and must be refused |
+| `wrong_moment` (at an event) | `same`: an answer that changes nothing is fine at the wrong moment, as in "already done" |
+| `action` (at an event) | The button. Two events with the same one are not tried in each other's place |
+| `system` | Actors that are no people, such as a clock. They do only their own events |
 | `twice` (at an event) | `refused`: the same step at once again must be refused. `same`: it may be accepted, but must change nothing |
 | `together` | `true` or a list of events: every two of them are done at the same moment, 20 times on fresh data. Right is what one order or the other allows. `{events: [...], tries: 50}` for more |
+| `walk_on` | Random steps after each planned way. Default 0 |
 | `step_limit` | Seconds for one step. A step that hangs is a finding with its story |
 | `run` | Your adapter, where to write the test, and optionally the command and test base class |
 
@@ -276,12 +281,14 @@ class Adapter:
     def initial(self): ...               # fresh system state
     def enabled(self, event): ...        # False to switch an event off
     def act(self, event, actor, params, pick):
-        ...                              # return "done", "refused" or ("refused", "why"); "unknown" if the answer got lost
+        ...                              # return "done", "refused" or ("refused", "why"); ("skipped", "why") if it was not tried; "unknown" if the answer got lost
     def observe(self): ...               # {"Order": "paid", ...}
     def check(self, rule_id): ...        # rows that break the rule, [] if none
     def rules(self): ...                 # optional: the rule ids check() knows, so `check` can warn about the rest
     def look(self, actor, view): ...     # optional: open a view of `views`; raise if it breaks
     def next_journey(self): ...          # needed for `carry`: observe() moves to new records, the old ones stay
+    def session(self, actor): ...        # optional, for `together`: an object with act() and a connection of its own
+    def offers(self, event, actor): ...  # optional: does this person see the button of an event that a clock does?
     def drain(self): ...                 # let every actor clear their queue
     def leftovers(self): ...             # work nobody could clear
     def teardown(self): ...              # roll back

@@ -9,9 +9,11 @@ description: Generate and run random real-world journeys against the system with
 2. `journey-explorer run world.yaml` runs it with a journey log (`journeys.jsonl`). Use the project's own runner through `run.command` when tests need its database or fixtures. It prints the seed (`--seed N` repeats a run) and the count of branches, red or green.
 3. A failure prints the rule or drift and the shortest story, for example `story: win -> pay{"amount": "full"} -> cancel`.
 4. The findings also go to the journey log, so `journey-explorer next world.yaml` lists them first.
-5. `journey-explorer coverage world.yaml` puts each branch in one list: played, drifted, always refused (with up to 3 reasons), switched off by `adapter.enabled`, never tried. Several worlds can share one log if each has its own `run.adapter`.
+5. `journey-explorer coverage world.yaml` puts each branch in one list: played, drifted, always refused (with up to 3 reasons), not tested (the adapter answered `skipped`), switched off by `adapter.enabled`, not reached because of a fault in front of it, never tried. Several worlds can share one log if each has its own `run.adapter`.
 
 Two rounds: the planned round walks to every branch on fresh data, the shortest way; then random stories look for what nobody planned. `--planned off` leaves the first out. Planned walks come on top of `--examples` and may be longer than `--steps`.
+
+When one story takes long: look at the plan that `run` prints first, play single parts (`--part planned`, `--part moments`, `--part together`, `--part random`), set `--minutes`, and go on with `--resume`. Never report a run as green that was cut off or stopped, or a part as if it were the whole.
 
 Modes: `guard` stops at the first finding (for CI). `explore` keeps going, then fails once with every distinct finding under `==== FINDINGS` (for a first look at a new system).
 

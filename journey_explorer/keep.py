@@ -75,7 +75,8 @@ def keep(world: World, log, path) -> tuple[list[str], list[str]]:
 		number, base = 2, name
 		while f"def {name}(" in text:
 			name, number = f"{base}_{number}", number + 1
-		mine = [step for step in steps if step.story == item.get("story") and step.kind in ("step", "probe", "moment", "twice")]
+		mine = [step for step in steps if step.story == item.get("story") and step.kind in ("step", "probe", "moment", "twice")
+			and step.outcome not in ("skipped", "off")]
 		text += _test(world, name, problem, story, mine)
 		names.append(name)
 	if names:
@@ -110,7 +111,9 @@ def _test(world: World, name: str, problem: str, story: str, steps: list) -> str
 			lines.append("        self.next_journey()")
 		call = f'"{step.event}", "{step.actor}", {_params(step.params)}, {step.pick}'
 		clean = step.outcome != "done" and all(step.after.get(key) == value for key, value in step.predicted.items())
-		if step.kind in ("probe", "moment"):
+		if step.kind == "moment" and world.events[step.event].wrong_moment == "same":
+			lines.append(f"        self.again({call})")
+		elif step.kind in ("probe", "moment"):
 			if not clean:
 				lines.append(f"        self.must_refuse({call})")
 		elif step.kind == "twice":

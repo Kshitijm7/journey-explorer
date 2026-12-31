@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter, deque
 from dataclasses import dataclass, field
 
-from .model import World, apply, edge_id, enabled, start, target, violations
+from .model import World, apply, edge_id, enabled, start, target, violations, wrong_moments
 
 MAX_STATES = 100_000
 
@@ -23,6 +23,7 @@ class Tree:
 	broken: dict[str, list[str]] = field(default_factory=dict)
 	dead_end_paths: list[list[str]] = field(default_factory=list)
 	stuck: list[list[str]] = field(default_factory=list)
+	forbidden: set[tuple[str, str]] = field(default_factory=set)  # (event, state) that can be tried at the wrong moment
 	complete: bool = True
 	situations: int = 0
 	not_checked: list[tuple[str, str]] = field(default_factory=list)
@@ -42,10 +43,12 @@ def walk(world: World, depth: int = 8, start_state: dict | None = None, max_stat
 	broken = {rule: [] for rule in violations(world, first)}
 	parent, after = {_key(first): None}, {}
 	edges, moved, used, complete = set(), {}, set(), True
-	queue = deque([first])
+	forbidden, queue = set(), deque([first])
 	while queue:
 		state = queue.popleft()
 		here, following, whole = _key(state), set(), True
+		if world.wrong_moment:
+			forbidden |= wrong_moments(world, state)
 		for event, choice in enabled(world, state):
 			entity = world.events[event].entity
 			edge = edge_id(entity, state[entity], event, choice)
@@ -84,6 +87,7 @@ def walk(world: World, depth: int = 8, start_state: dict | None = None, max_stat
 		broken=broken,
 		dead_end_paths=[route[key] for key, _ in dead],
 		stuck=[[f"{name}:{seen[key][name]}" for name in names] for key, names in dead],
+		forbidden=forbidden,
 		complete=complete,
 		situations=len(seen),
 		not_checked=[] if complete else missing,
@@ -111,6 +115,16 @@ def _count_paths(world: World, first: dict, depth: int) -> int:
 def _step(event: str, choice: dict) -> str:
 	suffix = ",".join(f"{key}={choice[key]}" for key in sorted(choice))
 	return event + (f"[{suffix}]" if suffix else "")
+
+
+def dead_ends(tree: Tree) -> list[tuple[str, int, dict, list[str]]]:
+	"""Each kind of dead end once: which records are stuck, in how many situations, the first of them and its path."""
+	found = {}
+	for state, stuck, path in zip(tree.dead_ends, tree.stuck, tree.dead_end_paths, strict=True):
+		name = ", ".join(stuck)
+		count, first, shortest = found.get(name, (0, state, path))
+		found[name] = (count + 1, *((state, path) if len(path) < len(shortest) else (first, shortest)))
+	return [(name, *rest) for name, rest in found.items()]
 
 
 def _dead_ends(world: World, seen: dict, parent: dict, after: dict) -> list[tuple[tuple, list[str]]]:

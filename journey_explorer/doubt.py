@@ -54,7 +54,8 @@ def plant(world: World, folder, seed: int = 0, jobs: int = 1, only=None, command
 		log = Path(folder) / f"{fault.replace(':', '-') or 'none'}.jsonl"
 		env = {
 			**os.environ, "JOURNEY_BREAK": fault, "JOURNEY_MODE": "explore", "JOURNEY_EXAMPLES": str(examples),
-			"JOURNEY_SEED": str(seed), "JOURNEY_LOG": str(log),
+			"JOURNEY_SEED": str(seed), "JOURNEY_LOG": str(log), "JOURNEY_PROGRESS": "off",
+			"JOURNEY_PART": "", "JOURNEY_MINUTES": "", "JOURNEY_RESUME": "",
 		}
 		done = subprocess.run(command, env=env, capture_output=True, text=True)
 		if not log.exists():
