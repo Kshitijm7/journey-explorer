@@ -22,14 +22,17 @@ journey-explorer vary variations.yaml --pick pairs
 | Show me very different ones | `spread` |
 | Just a sample | `random` |
 
-4. Read the result. A `suspect` is a guess until all its combinations are tried: run the `--pick all --only ...` line the output gives you.
-5. Exit code 1 means at least one variation failed. Every try is in `variations.jsonl`.
+4. Read the result. A `suspect` is a guess. Add `--confirm` to turn it into a `cause` or drop it, or run the `--pick all --only ...` line the output gives you.
+5. Slow tries: `--jobs 4` for programs that leave the machine idle, `--resume` after an interruption, `run: {uses: [...]}` so that old results are not reused after a change.
+6. Exit code 1 means at least one variation failed. Every try is in `variations.jsonl`.
 
 ## Creative ideas (verbalized sampling)
 
 1. Add `ideas: {headline: {ask: "...", keep: 5, max_probability: 0.1}}`.
 2. `journey-explorer ideas variations.yaml --count 20` prints the request. Answer it yourself or give it to another model. Give honest probabilities; do not invent low ones to pass the limit.
 3. Save the JSON and run `vary` with `--ideas answers.json`.
+
+For more variety ask in two steps: `ideas --angles`, then `ideas --angles angles.json --count 8`. For another round, `ideas --after variations.jsonl` names what is taken and what failed; give all answer files with several `--ideas`.
 
 ## Rules
 

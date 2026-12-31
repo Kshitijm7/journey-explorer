@@ -55,6 +55,7 @@ def test_numbers_in_the_video_guide_are_real(capsys, monkeypatch, tmp_path):
 		main(["vary", *files, "--pick", *pick])
 		out = capsys.readouterr().out
 		assert next(line for line in out.splitlines() if "combinations exist" in line) in guide
-	main(["vary", *files, "--pick", "best", "--limit", "200"])
-	tried = re.search(r"(\d+) tried", capsys.readouterr().out)[1]
-	assert f"after {tried} tries" in guide
+	main(["vary", *files, "--pick", "best"])
+	best = capsys.readouterr().out
+	assert "best: score 96.0" in best and "20 tried" in best and "best: score 96.0" in out
+	assert "after 20 tries" in guide

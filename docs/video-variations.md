@@ -56,10 +56,10 @@ Good options for a film: format, length, order of scenes, hook, headline, voice,
 ```
 $ A="examples/toyshop/ad.yaml --ideas examples/toyshop/ad_ideas.json --seed 1"
 $ journey-explorer vary $A --pick pairs
-3,888 combinations exist (1,944 ruled out by never), 18 tried: 6 passed, 12 failed, 1,926 not tried.
+3,888 combinations exist (1,944 ruled out by never), 17 tried: 6 passed, 11 failed, 1,927 not tried.
 ```
 
-18 versions, and every two values have met. The check costs nothing here, so try them all:
+17 versions, and every two values have met. Add `--confirm 60` and it also names causes, such as `cause: theme=night, ink=black`, with a few more tries. That is the way for slow renders. The check costs nothing here, so try them all:
 
 ```
 $ journey-explorer vary $A --pick all
@@ -79,7 +79,7 @@ journey-explorer vary $A --pick best --limit 200      # follow the score
 journey-explorer vary $A --pick spread --limit 6      # six that differ as much as possible
 ```
 
-`best` reaches the top score here after 24 tries instead of 1,944. It finds the best near the start, not surely the best of all.
+`best` finds a version with the top score here after 20 tries instead of 1,944. In general it finds a good one, not surely the best of all.
 
 ## 5. Render only those
 
@@ -119,7 +119,7 @@ calculateMetadata={({props}) => ({
 
 **Anything else** (ffmpeg, Manim, MoviePy, Blender): write a small script that reads the JSON file and calls it. If the script ends with an exit code other than 0, the version has failed. To judge the finished file, let the script print a last line such as `{"problems": ["no sound"], "score": 70}`.
 
-Versions are rendered one after another. Start with `--limit 2`.
+Start with `--limit 2`. If the program leaves the machine idle, add `--jobs 4`; Remotion [advises against](https://remotion.dev/docs/dataset-render) more than one render at a time. After an interruption, `--resume` goes on where it stopped.
 
 ## 6. Fresh headlines
 
@@ -127,7 +127,7 @@ Versions are rendered one after another. Start with `--limit 2`.
 journey-explorer ideas examples/toyshop/ad.yaml --count 20
 ```
 
-Give the printed request to a language model and save its answer as JSON. `max_probability: 0.1` leaves out what everybody would say ("Play starts here"), and `vary` tests the rest with every format and length, so a clever line that does not fit is found at once. More in the [guide](guide.md#5-creative-ideas-by-verbalized-sampling).
+Give the printed request to a language model and save its answer as JSON. For more variety, ask for [angles first](guide.md#5-creative-ideas-by-verbalized-sampling). `max_probability: 0.1` leaves out what everybody would say ("Play starts here"), and `vary` tests the rest with every format and length, so a clever line that does not fit is found at once. More in the [guide](guide.md#5-creative-ideas-by-verbalized-sampling).
 
 ## 7. Test the way a video is made, too
 

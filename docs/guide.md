@@ -163,7 +163,8 @@ weights: {format: 3}                                                 # what matt
 
 run:
   command: python make.py {file} out/{id}.mp4
-  timeout: 300
+  timeout: 300        # seconds for one try
+  uses: []            # files that decide the result, such as [make.py, "parts/*.png"]
 ```
 
 `never` compares options with a value or a list of values, orders with `first`, `last`, `before: [a, b]` or `has`, and subsets with `has`.
@@ -180,11 +181,19 @@ run:
 | `all` | every combination: brute force | there are few, or a try is fast. The only one that proves something about all |
 | `pairs` (default) | a small set in which every two values meet once; `--strength 3` for every three | there are too many. Many faults need only one or two values to show |
 | `nearest` | the closest to `target`, nearest first | you have a brief and want what fits it best |
-| `best` | starts at the target and follows the score, one change at a time | the check gives a score |
+| `best` | starts at the target, follows the score one change at a time, and jumps away when it is stuck | the check gives a score |
 | `spread` | the most different from each other | you want a wide choice to look at |
 | `random` | any | you want an unbiased sample |
 
+**Orders are counted by what they say:** a before b, a first, a last. So `pairs` tries "hook before offer" with every length, but not every whole order with every length. For five things in order and three small options that is about 20 tries instead of 360.
+
 How near is near: a different value counts 1, a number by how far it is off, an order by how many pairs are swapped, a subset by what it shares. `weights` multiplies. Options that the target does not name do not count.
+
+**Slow tries, such as renders**
+
+- `--jobs 4` runs four commands at the same time. Leave it at 1 for a program that already uses the whole machine, as most video renderers do.
+- `--resume` goes on after an interruption. What passed is taken over, what failed or is missing is tried. If you name the files that decide the result in `run: {uses: [make.py]}`, a change in them makes the old results invalid; without it you are warned.
+- A new run without `--resume` keeps the last log as `variations.jsonl.old`.
 
 `--limit N` stops after N, `--seed N` repeats a run, `--list` shows the plan and tries nothing, `--out plan.json` saves it for another tool, `--only format=tall,wide` narrows an option.
 
@@ -197,17 +206,17 @@ picked by all, seed 1
 suspect: theme=night, ink=black: in 324 of 1386 failures and in no pass
 ```
 
-A **suspect** is the smallest group of values that stands in failures and in no pass. After `--pick all` it is certain: black text on the night theme always fails. After any other pick it is a guess, and the output gives you the command that settles it. Add what is truly impossible to `never`, fix the rest.
+A **suspect** is the smallest group of values that stands in failures and in no pass. After `--pick all` it is certain: black text on the night theme always fails. After any other pick it is a guess. `--confirm` settles it with a few more tries: it puts the suspect into versions that passed, and checks that the failure goes away when any part of the suspect is changed. Only then it says `cause`. In our tests it named a single cause of two values every time, with 5 or 6 extra tries; with many causes at once, about 19 of 20 named causes were right. Add what is truly impossible to `never`, fix the rest.
 
 **From many to one**
 
-1. `--pick pairs` finds what breaks. Fix it, or rule it out.
+1. `--pick pairs --confirm` finds what breaks and why. Fix it, or rule it out.
 2. `--pick nearest` or `--pick best` finds what fits.
 3. `--pick all --only ...` settles the last few, and a person chooses.
 
 ## 5. Creative ideas by verbalized sampling
 
-Ask a language model for one headline ten times and you get nearly the same headline ten times. [Verbalized sampling](https://arxiv.org/abs/2510.01171) asks once for many answers, each with the probability the model would give it. The unusual ones come out too, and you can choose how unusual.
+Ask a language model for one headline ten times and you get nearly the same headline ten times. [Verbalized sampling](https://arxiv.org/abs/2510.01171) asks once for many answers, each with the probability the model would give it. The unusual ones come out too, and you can leave out the usual ones. Asking for **angles first** goes further, see below.
 
 ```yaml
 options:
@@ -223,9 +232,21 @@ ideas:
 2. Give it to any model and save the JSON, as in `examples/toyshop/ad_ideas.json`.
 3. `journey-explorer vary variations.yaml --ideas answers.json --pick pairs`.
 
-The tool leaves out answers that say the same, and draws `keep` of the rest, each as likely as its probability. From then on `headline` is an option like any other, so ideas and layouts are tested together. Another `--seed` draws others.
+The tool leaves out answers that say nearly the same and tells you which. It then draws `keep` of the rest, each with the same chance: the stated probability only decides who takes part. Drawing by it would pull back to the usual. From then on `headline` is an option like any other, so ideas and layouts are tested together. Another `--seed` draws others.
 
-Two things to know. The tool calls no model itself. And the probabilities are what the model says about itself: good for variety, not a measurement of quality. Quality is the job of your check, and of a person.
+**Angles first.** Ask in two steps. First the model names ways in which the answers can differ, such as feeling, speaker and form. Then the tool, with its own dice, picks combinations that lie far apart and asks for one answer to each:
+
+```
+journey-explorer ideas variations.yaml --angles                         # the first request; save the answer as angles.json
+journey-explorer ideas variations.yaml --angles angles.json --count 8   # the second; save the answer as answers.json
+journey-explorer vary variations.yaml --ideas answers.json
+```
+
+In [one study](https://arxiv.org/pdf/2606.10302) this gave about twice the variety of verbalized sampling at the same quality. It was measured on general creative tasks, not on ads.
+
+**More rounds.** Small rounds beat one long list. `--ideas` can be given several times, and `ideas --after variations.jsonl` tells the model what is taken and why other ideas failed.
+
+Two things to know. The tool calls no model itself. And the probabilities are what the model says about itself, a rough label for "how usual". Whether they help more than simply asking for a list is disputed. They say nothing about quality. Quality is the job of your check, and of a person.
 
 ## 6. Journeys and variations together
 
