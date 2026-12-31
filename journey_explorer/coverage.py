@@ -6,6 +6,7 @@ import json
 from collections import Counter, deque
 from dataclasses import dataclass, field
 from pathlib import Path
+from statistics import fmean
 
 from .model import World, apply, edge_id, enabled, start
 from .tree import MAX_STATES, Tree
@@ -183,9 +184,9 @@ def times(steps: list[Step], paths, world: World) -> dict:
 		per_story[step.story] += step.seconds
 	rest = [max(item["seconds"] - per_story[item["story_end"]], 0) for item in records(paths, "story_end", world)]
 	return {
-		"steps": {event: sum(seconds) / len(seconds) for event, seconds in per_event.items()},
-		"step": sum(step.seconds for step in timed) / len(timed),
-		"story": sum(rest) / len(rest) if rest else 0,
+		"steps": {event: fmean(seconds) for event, seconds in per_event.items()},
+		"step": fmean(step.seconds for step in timed),
+		"story": fmean(rest) if rest else 0,
 	}
 
 
@@ -269,7 +270,7 @@ def report(world: World, steps: list[Step], tree: Tree) -> Coverage:
 	for step in steps:
 		if step.seconds is not None:
 			seconds.setdefault(step.event, []).append(step.seconds)
-	slowest = sorted(((event, sum(took) / len(took), len(took)) for event, took in seconds.items()), key=lambda item: -item[1])
+	slowest = sorted(((event, fmean(took), len(took)) for event, took in seconds.items()), key=lambda item: -item[1])
 	cov.slowest = slowest[:5] if slowest and slowest[0][1] >= 0.05 else []
 	did = {(step.event, step.actor) for step in steps if step.kind == "step" and step.outcome == "done"}
 	cov.idle = [

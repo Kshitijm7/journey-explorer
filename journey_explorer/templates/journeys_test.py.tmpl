@@ -130,7 +130,7 @@ class _Progress:
 
     def reset(self):
         minutes, known = float(os.environ.get("JOURNEY_MINUTES") or 0), json.loads(os.environ.get("JOURNEY_TIMES") or "{}")
-        self.minutes, self.deadline = minutes, time.monotonic() + minutes * 60 if minutes else None
+        self.minutes, self.deadline = minutes, time.perf_counter() + minutes * 60 if minutes else None
         self.stopped = False
         self.plan, self.said = {}, 0.0  # part: (stories, how often each event)
         self.known, self.known_step, self.known_story = known.get("steps") or {}, known.get("step"), known.get("story") or 0
@@ -143,7 +143,7 @@ class _Progress:
             print(text, file=sys.stderr, flush=True)
 
     def check(self):
-        if self.deadline and time.monotonic() > self.deadline:
+        if self.deadline and time.perf_counter() > self.deadline:
             self.stopped = True
             raise _TimeUp
 
@@ -173,7 +173,7 @@ class _Progress:
 
     def story(self, story, seconds):
         self.story_rest.append(max(seconds - story.acting, 0))
-        now, pause = time.monotonic(), os.environ.get("JOURNEY_PROGRESS") or 0
+        now, pause = time.perf_counter(), os.environ.get("JOURNEY_PROGRESS") or 0
         if pause == "off" or now - self.said < float(pause):
             return
         self.said = now
@@ -293,7 +293,7 @@ class Story:
         PROGRESS.check()
         Story.count += 1
         RAN[round_name] += 1
-        self.began, self.acting, self.acts, self.seconds, self.target = time.monotonic(), 0.0, 0, None, None
+        self.began, self.acting, self.acts, self.seconds, self.target = time.perf_counter(), 0.0, 0, None, None
         self.number, self.step_no, self.round, self.trail, self.off = Story.count, 0, round_name, [], set()
         self.journey, self.journey_steps, self.opened, self.over, self.looked = 1, 0, False, False, set()
         self.quiet = False  # neither logs nor reports: a way to a situation that was played before
@@ -365,18 +365,18 @@ class Story:
         if LIMIT and not self.quiet and not hasattr(signal, "SIGALRM"):
             here = [_key(self.state), name, _key(choice)]
             _log({"begin": name, "story": self.number, "trail": self.trail, "here": here})  # a hanging step ends the run
-        began = time.monotonic()
+        began = time.perf_counter()
         try:
             with _limited():
                 return (*_act(self.adapter, name, actor, dict(choice), pick), False)
         except _TooSlow:
             return "unknown", f"not done after {LIMIT} seconds", True
         except Exception as error:
-            self.seconds = time.monotonic() - began
+            self.seconds = time.perf_counter() - began
             self.log("step", name, actor, choice, pick, "crashed", before, before, self.state, f"{type(error).__name__}: {error}")
             raise
         finally:
-            self.seconds = time.monotonic() - began
+            self.seconds = time.perf_counter() - began
             self.acting += self.seconds
             self.acts += 1
             PROGRESS.step(name, self.seconds)
@@ -385,7 +385,7 @@ class Story:
         try:
             self.adapter.teardown()
         finally:
-            seconds = time.monotonic() - self.began
+            seconds = time.perf_counter() - self.began
             _log({"story_end": self.number, "story": self.number, "round": self.round, "target": self.target, "seconds": round(seconds, 3)})
             PROGRESS.story(self, seconds)
 
